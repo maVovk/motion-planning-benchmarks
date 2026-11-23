@@ -50,11 +50,29 @@ PlanResult solveProblem(const Problem& problem, const PlanningConfig& config,
   throw std::runtime_error("Unknown planner passed to the solve function");
 }
 
-void benchmarkPlanning(benchmark::State& state, std::string_view planner) {
+Problem makeScalingProblem(uint32_t count, uint32_t seed) {
+  constexpr uint32_t base_count = 10;
+  if (count <= base_count) {
+    return generateProblem(count, seed);
+  }
+  auto problem = generateProblem(base_count, seed);
+
+  ProblemConfig slab;
+  slab.lower = {-0.75F, -0.75F, 0.30F};
+  slab.upper = {0.75F, -0.40F, 1.10F};
+  slab.max_generation_attempts = 200000;
+  const auto additional = generateProblem(count - base_count, problem.seed, slab);
+  problem.obstacles.insert(problem.obstacles.end(), additional.obstacles.begin(),
+                           additional.obstacles.end());
+  return problem;
+}
+
+void benchmarkPlanning(benchmark::State& state, std::string_view planner,
+                       const Problem& problem) {
   const PlanningConfig config;
-  const auto problem = generateProblem(state.range(0), 42);
   double setup_us = 0;
   double path_length = 0;
+  double path_edges = 0;
 
   for (auto _ : state) {
     const auto result = solveProblem(problem, config, planner, 101);
@@ -70,12 +88,15 @@ void benchmarkPlanning(benchmark::State& state, std::string_view planner) {
     }
     setup_us += result.setup_us;
     path_length += validation.path_length;
+    path_edges += result.path.size() - 1;
   }
 
   state.counters["setup_us"] =
       benchmark::Counter(setup_us, benchmark::Counter::kAvgIterations);
   state.counters["path_length"] =
       benchmark::Counter(path_length, benchmark::Counter::kAvgIterations);
+  state.counters["path_edges"] =
+      benchmark::Counter(path_edges, benchmark::Counter::kAvgIterations);
 }
 
 }  // namespace
@@ -84,9 +105,26 @@ void registerBenchmarks() {
   for (const std::string_view planner : {"vamp", "ompl"}) {
     benchmark::RegisterBenchmark(
         fmt::format("Planning/{}", planner),
-        [planner](benchmark::State& state) { benchmarkPlanning(state, planner); })
+        [planner](benchmark::State& state) {
+          benchmarkPlanning(state, planner, generateProblem(state.range(0), 42));
+        })
         ->RangeMultiplier(10)
         ->Range(1, 100)
+        ->UseManualTime()
+        ->Unit(benchmark::kMicrosecond);
+
+    benchmark::RegisterBenchmark(
+        fmt::format("PlanningScaling/{}", planner),
+        [planner](benchmark::State& state) {
+          benchmarkPlanning(state, planner, makeScalingProblem(state.range(0), 42));
+        })
+        ->Arg(100)
+        ->Arg(1000)
+        ->Arg(2000)
+        ->Arg(3000)
+        ->Arg(10000)
+        ->Arg(100000)
+        ->Iterations(1)
         ->UseManualTime()
         ->Unit(benchmark::kMicrosecond);
   }
@@ -119,7 +157,27 @@ void runBenchmark(const CommandLineOptions& options) {
 
   const PlanningConfig config;
 
-  const auto problem = generateProblem(count, scene_seed);
+  const auto problem = options.scaling_scene ? makeScalingProblem(count, scene_seed)
+                                             : generateProblem(count, scene_seed);
+  if (options.profile_repetitions) {
+    double setup_us = 0;
+    double solve_us = 0;
+    for (uint32_t i = 0; i < options.profile_repetitions; ++i) {
+      const auto result = solveProblem(problem, config, planner, planner_seed);
+      if (result.path.empty()) {
+        throw std::runtime_error("Planner did not find a path during profiling");
+      }
+      setup_us += result.setup_us;
+      solve_us += result.solve_us;
+    }
+    std::cout << Json{{"planner", planner},
+                      {"repetitions", options.profile_repetitions},
+                      {"mean_setup_us", setup_us / options.profile_repetitions},
+                      {"mean_solve_us", solve_us / options.profile_repetitions}}
+              << std::endl;
+    return;
+  }
+
   const auto result = solveProblem(problem, config, planner, planner_seed);
   std::optional<Path> sampled_path =
       export_file.empty() ? std::nullopt : std::make_optional(Path{});

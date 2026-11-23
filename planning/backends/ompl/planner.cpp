@@ -64,16 +64,20 @@ class CoalMotionValidator : public ob::MotionValidator {
   CoalMotionValidator(const ob::SpaceInformationPtr& si, CoalChecker& checker,
                       std::uint32_t resolution)
       : MotionValidator(si), checker_(checker), resolution_(resolution) {}
-
-
   bool checkMotion(const ob::State* first,
                    const ob::State* second) const override {
-      std::pair<ob::State*, double> placeholder = {nullptr, 0};
-      return checkMotion(first, second, placeholder);
+    return checkSamples(first, second, nullptr);
   }
 
   bool checkMotion(const ob::State* first,
-                   const ob::State* second, std::pair<ob::State*, double>&) const override {
+                   const ob::State* second,
+                   std::pair<ob::State*, double>& lastValid) const override {
+    return checkSamples(first, second, &lastValid);
+  }
+
+ private:
+  bool checkSamples(const ob::State* first, const ob::State* second,
+                    std::pair<ob::State*, double>* lastValid) const {
     const auto start = configuration(first);
     const auto goal = configuration(second);
     const auto samples = std::max(1u, static_cast<uint32_t>(std::ceil(
@@ -82,9 +86,19 @@ class CoalMotionValidator : public ob::MotionValidator {
                                         kSimdWidth;
 
     for (uint32_t i = 1; i <= samples; ++i) {
-      const auto q = interpolate(start, goal, double(i) / samples);
-      if (!checker_.valid(q)) {
+      if (!checker_.valid(interpolate(start, goal, double(i) / samples))) {
         ++invalid_;
+        if (lastValid) {
+          lastValid->second = double(i - 1) / samples;
+          if (lastValid->first && i == 1) {
+            si_->copyState(lastValid->first, first);
+          } else if (lastValid->first) {
+            const auto q = interpolate(start, goal, lastValid->second);
+            auto* values = lastValid->first
+                               ->as<ob::RealVectorStateSpace::StateType>()->values;
+            std::copy(q.begin(), q.end(), values);
+          }
+        }
         return false;
       }
     }
@@ -93,7 +107,6 @@ class CoalMotionValidator : public ob::MotionValidator {
     return true;
   }
 
- private:
   CoalChecker& checker_;
   uint32_t resolution_;
 };

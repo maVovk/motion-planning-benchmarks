@@ -4,10 +4,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vamp/robots/ur5.hh>
 #include <vamp/vector.hh>
-#include <vector>
 
 #include "core/types.hpp"
 #include "ur5_pairs.hpp"
@@ -20,7 +20,6 @@ std::array<Sphere, kRobotSpheres> robotSpheres(
   static_assert(Robot::dimension == kJoints &&
                 Robot::n_spheres == kRobotSpheres);
 
-  // let's try to utilize all kSimdWidth blocks to get the best performance
   Robot::ConfigurationBlock<kSimdWidth> block;
   for (size_t i = 0; i < kJoints; ++i) {
     block[i] = vamp::FloatVector<kSimdWidth>::fill(configuration[i]);
@@ -39,11 +38,8 @@ std::array<Sphere, kRobotSpheres> robotSpheres(
   return result;
 }
 
-const std::vector<std::pair<uint32_t, uint32_t>>&
-selfCollisionPairs() {
-  static const std::vector<std::pair<uint32_t, uint32_t>> pairs(
-      kSelfCollisionPairs.begin(), kSelfCollisionPairs.end());
-  return pairs;
+std::span<const std::pair<uint32_t, uint32_t>> selfCollisionPairs() {
+  return kSelfCollisionPairs;
 }
 
 bool withinBounds(const Configuration& configuration) {

@@ -1,15 +1,16 @@
 #include "backends/coal/checker.hpp"
 
 #include <coal/data_types.h>
-#include <coal/math/transform.h>
+#include <coal/shape/geometric_shapes.h>
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <vector>
 
+#include "core/geometry.hpp"
 #include "core/robot.hpp"
 #include "core/types.hpp"
-#include "mpb/collision.hpp"
 #include "mpb/manager.hpp"
 #include "mpb/scene.hpp"
 
@@ -20,25 +21,48 @@ namespace {
 coal::Vec3s center(const Sphere& sphere) {
   return {sphere.center[0], sphere.center[1], sphere.center[2]};
 }
+
+struct SphereCallback final : coal::CollisionCallBackBase {
+  bool hit = false;
+
+  void init() override { hit = false; }
+
+  bool collide(coal::CollisionObject* first,
+               coal::CollisionObject* second) override {
+    const auto& a =
+        static_cast<const coal::Sphere&>(*first->collisionGeometryPtr());
+    const auto& b =
+        static_cast<const coal::Sphere&>(*second->collisionGeometryPtr());
+    const double radius = a.radius + b.radius;
+    hit = (first->getTranslation() - second->getTranslation()).squaredNorm() <=
+          radius * radius;
+    return hit;
+  }
+};
 }  // namespace
 
 struct CoalChecker::Impl {
   std::vector<std::unique_ptr<coal::CollisionObject>> obstacles;
-  std::vector<std::unique_ptr<coal::CollisionObject>> robot;
+  std::array<std::unique_ptr<coal::CollisionObject>, kRobotSpheres> robot;
   std::unique_ptr<Manager> manager;
-  CollisionCallback callback;
 
   explicit Impl(const std::vector<Sphere>& spheres) {
     std::vector<coal::CollisionObject*> pointers;
+    obstacles.reserve(spheres.size());
+    pointers.reserve(spheres.size());
     for (const auto& sphere : spheres) {
       obstacles.push_back(makeSphere(center(sphere), sphere.radius));
       pointers.push_back(obstacles.back().get());
     }
 
-    manager = buildManager(ManagerType::Tree, pointers, HashConfig{});
+    manager = buildManager(ManagerType::TreeArray, pointers, HashConfig{});
 
-    for (const auto& sphere : robotSpheres(Configuration{})) {
-      robot.push_back(makeSphere(center(sphere), sphere.radius));
+    if (spheres.empty()) {
+      return;
+    }
+    const auto model = robotSpheres(Configuration{});
+    for (size_t i = 0; i < model.size(); ++i) {
+      robot[i] = makeSphere(center(model[i]), model[i].radius);
     }
   }
 };
@@ -54,23 +78,23 @@ bool CoalChecker::valid(const Configuration& configuration) {
   }
 
   const auto spheres = robotSpheres(configuration);
-  for (size_t i = 0; i < spheres.size(); ++i) {
-    impl_->robot[i]->setTranslation(center(spheres[i]));
-    impl_->robot[i]->computeAABB();
-  }
-
   for (const auto& [first, second] : selfCollisionPairs()) {
-    impl_->callback.init();
-    if (impl_->callback.collide(impl_->robot[first].get(),
-                                impl_->robot[second].get())) {
+    if (spheresOverlap(spheres[first], spheres[second])) {
       return false;
     }
   }
 
-  for (const auto& object : impl_->robot) {
-    impl_->callback.init();
-    impl_->manager->collide(object.get(), &impl_->callback);
-    if (impl_->callback.hits) {
+  if (impl_->manager->empty()) {
+    return true;
+  }
+
+  SphereCallback callback;
+  for (size_t i = 0; i < spheres.size(); ++i) {
+    auto* object = impl_->robot[i].get();
+    object->setTranslation(center(spheres[i]));
+    object->computeAABB();
+    impl_->manager->collide(object, &callback);
+    if (callback.hit) {
       return false;
     }
   }

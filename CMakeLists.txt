@@ -20,6 +20,7 @@ target_include_directories(mpb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
 target_compile_features(mpb_core PUBLIC cxx_std_20)
 target_link_libraries(mpb_core PUBLIC coal::coal)
 target_compile_options(mpb_core PRIVATE -Wall -Wextra -Wpedantic)
+add_compile_options(-march=native)
 
 option(MPB_BUILD_BENCHMARKS "Build the coal timing and memory benchmarks" ON)
 if(MPB_BUILD_BENCHMARKS)

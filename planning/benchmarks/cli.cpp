@@ -1,5 +1,6 @@
 #include "benchmarks/cli.hpp"
 
+#include <charconv>
 #include <stdexcept>
 #include <string_view>
 
@@ -23,7 +24,7 @@ CommandLineOptions parseCommandLine(int argc, char** argv) {
     throw std::invalid_argument(
         "usage: planning_benchmark [--benchmark_* options] or "
         "[--correctness] {vamp|ompl} N scene_seed planner_seed "
-        "[--export FILE]");
+        "[--scene scaling] [--export FILE | --profile REPETITIONS]");
   }
 
   options.planner = argv[1];
@@ -44,11 +45,30 @@ CommandLineOptions parseCommandLine(int argc, char** argv) {
       throw std::invalid_argument("Missing option value");
     }
 
-    if (std::string(argv[i]) == "--export") {
+    const std::string_view option(argv[i]);
+    if (option == "--export") {
       options.export_file = argv[i + 1];
+    } else if (option == "--scene") {
+      if (std::string_view(argv[i + 1]) != "scaling") {
+        throw std::invalid_argument("--scene must be 'scaling'");
+      }
+      options.scaling_scene = true;
+    } else if (option == "--profile") {
+      const std::string_view value(argv[i + 1]);
+      const auto end = value.data() + value.size();
+      const auto [ptr, error] =
+          std::from_chars(value.data(), end, options.profile_repetitions);
+      if (error != std::errc{} || ptr != end || options.profile_repetitions == 0) {
+        throw std::invalid_argument("--profile requires a positive repetition count");
+      }
     } else {
       throw std::invalid_argument("Unknown option");
     }
+  }
+
+  if (options.profile_repetitions &&
+      (options.correctness || !options.export_file.empty())) {
+    throw std::invalid_argument("--profile cannot be combined with --correctness or --export");
   }
 
   return options;

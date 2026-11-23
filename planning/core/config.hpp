@@ -15,8 +15,8 @@ struct PlanningConfig {
 };
 
 struct ProblemConfig {
-  std::array<float, 3> lower{-0.9F, -0.9F, 0.3F};
-  std::array<float, 3> upper{0.9F, 0.9F, 1.8F};
+  std::array<float, 3> lower{-0.75F, -0.75F, 0.3F};
+  std::array<float, 3> upper{0.75F, 0.75F, 1.7F};
   float min_radius = 0.05F;
   float max_radius = 0.12F;
   double min_endpoint_distance = 1.5;
