@@ -34,6 +34,8 @@
 #include <utility>
 #include <vector>
 
+// #define COLLISION_BENCH_COUNTS
+
 bool spheresOverlap(double dx, double dy, double dz, double first_radius,
                     double second_radius) {
   const double radius_sum = first_radius + second_radius;
@@ -55,7 +57,7 @@ struct Sphere {
 
 struct SceneConfig {
   float sphere_radius = 0.5f;
-  float half_extent = 10.0f;
+  float half_extent = 7.5f;
   std::uint32_t seed = 42;
 };
 
@@ -142,10 +144,21 @@ std::unique_ptr<coal::CollisionObject> makeCoalSphere(const Sphere &sphere) {
 struct SphereCollisionCallback final : coal::CollisionCallBackBase {
   bool hit = false;
 
-  void init() override { hit = false; }
+  explicit SphereCollisionCallback(std::size_t *tests = nullptr)
+      : tests_(tests) {}
+
+  void init() override {
+    hit = false;
+    if (tests_)
+      *tests_ = 0;
+  }
 
   bool collide(coal::CollisionObject *first,
                coal::CollisionObject *second) override {
+    #ifdef COLLISION_BENCH_COUNTS
+    if (tests_)
+      ++*tests_;
+    #endif
     if (hit)
       return hit;
 
@@ -160,6 +173,9 @@ struct SphereCollisionCallback final : coal::CollisionCallBackBase {
 
     return hit;
   }
+
+private:
+  std::size_t *tests_;
 };
 
 class NaiveAdapter final : public CollisionManager {
@@ -210,6 +226,11 @@ public:
     SphereCollisionCallback callback;
     manager_->collide(object.get(), &callback);
     return callback.hit;
+  }
+
+  const auto &arrayTree() const {
+    return static_cast<const coal::DynamicAABBTreeArrayCollisionManager &>(
+        *manager_);
   }
 
 private:
@@ -266,11 +287,109 @@ public:
                                                  query.radius);
   }
 
+  const auto &packedSpheres() const { return environment_.spheres; }
+
 private:
   using Vector = vamp::FloatVector<vamp::FloatVectorWidth>;
   using Environment = vamp::collision::Environment<Vector>;
   Environment environment_;
 };
+
+using TreeNode = coal::DynamicAABBTreeArrayCollisionManager::DynamicAABBNode;
+
+bool countTreeNodes(TreeNode *nodes, std::size_t id,
+                    coal::CollisionObject *query,
+                    SphereCollisionCallback &callback,
+                    std::size_t &node_tests) {
+  ++node_tests;
+  const auto &node = nodes[id];
+  const auto &aabb = query->getAABB();
+  if (!node.bv.overlap(aabb))
+    return false;
+
+  if (node.isLeaf()) {
+    return callback.collide(
+        static_cast<coal::CollisionObject *>(node.data), query);
+  }
+
+  const auto first = coal::detail::implementation_array::select(
+      aabb, node.children[0], node.children[1], nodes);
+  return countTreeNodes(nodes, node.children[first], query, callback,
+                        node_tests) ||
+         countTreeNodes(nodes, node.children[1 - first], query, callback,
+                        node_tests);
+}
+
+bool recordCollisionCounts(benchmark::State &state, ManagerType type,
+                           CollisionManager &manager,
+                           std::span<const Sphere> queries) {
+  if (type == ManagerType::TreeArray) {
+    const auto &tree_manager = static_cast<CoalAdapter &>(manager).arrayTree();
+    const auto &tree = tree_manager.getTree();
+    std::size_t node_tests = 0;
+    std::size_t sphere_tests = 0;
+
+    for (const auto &query : queries) {
+      auto object = makeCoalSphere(query);
+      std::size_t actual_tests = 0;
+      SphereCollisionCallback actual(&actual_tests);
+      tree_manager.collide(object.get(), &actual);
+
+      std::size_t counted_tests = 0;
+      SphereCollisionCallback counted(&counted_tests);
+      if (!tree_manager.empty()) {
+        countTreeNodes(tree.getNodes(), tree.getRoot(), object.get(), counted,
+                       node_tests);
+      }
+
+      if (counted.hit != actual.hit || counted_tests != actual_tests)
+        return false;
+
+      sphere_tests += counted_tests;
+    }
+
+    state.counters["tree_nodes_tested"] = node_tests;
+    state.counters["tree_sphere_tests"] = sphere_tests;
+  } else if (type == ManagerType::Vamp) {
+    using Vector = vamp::FloatVector<vamp::FloatVectorWidth>;
+    auto &vamp_manager = static_cast<VampAdapter &>(manager);
+    std::size_t radial_blocks = 0;
+    std::size_t sphere_blocks = 0;
+
+    for (const auto &query : queries) {
+      const auto &[x, y, z] = query.center;
+      const Vector sx(x), sy(y), sz(z), sr(query.radius);
+      const auto max_extent =
+          vamp::collision::sqrt(vamp::collision::dot_3(sx, sy, sz, sx, sy, sz)) +
+          sr;
+
+      bool hit = false;
+      for (const auto &block : vamp_manager.packedSpheres()) {
+        ++radial_blocks;
+        if ((block.min_distance - max_extent).test_zero())
+          break;
+
+        ++sphere_blocks;
+        if (!vamp::collision::sphere_sphere_sql2(block, sx, sy, sz, sr)
+                 .test_zero()) {
+          hit = true;
+          break;
+        }
+      }
+
+      if (hit != vamp_manager.collides(query))
+        return false;
+    }
+
+    state.counters["vamp_radial_blocks"] = radial_blocks;
+    state.counters["vamp_sphere_blocks"] = sphere_blocks;
+  }
+
+  if (type == ManagerType::TreeArray || type == ManagerType::Vamp) {
+    state.counters["counted_queries"] = queries.size();
+  }
+  return true;
+}
 
 std::unique_ptr<CollisionManager> makeManager(ManagerType type,
                                               const HashConfig &config) {
@@ -405,8 +524,8 @@ int main(int argc, char **argv) {
   const SceneConfig scene;
   const HashConfig hash;
   const QueryConfig query_config;
-  // constexpr std::array scene_sizes{1, 10, 100, 1000, 5000, 10000};
-  constexpr std::array scene_sizes{ 1000, 5000, 10000, 50000, 100000};
+  constexpr std::array scene_sizes{1, 10, 100, 1000, 10000};
+  // constexpr std::array scene_sizes{ 1000, 5000, 10000, 50000, 100000};
 
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) {
@@ -459,6 +578,12 @@ int main(int argc, char **argv) {
 
             state.counters["hit_rate"] =
                 static_cast<double>(*hits) / queries.size();
+#ifdef COLLISION_BENCH_COUNTS
+            if (!recordCollisionCounts(state, type, *manager, queries)) {
+              state.SkipWithError("Collision counters disagreed with the manager");
+              return;
+            }
+#endif
             measureQueries(state, *manager, queries);
           });
 
