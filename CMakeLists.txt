@@ -40,5 +40,8 @@ target_link_libraries(
 
 # VAMP's header-only collision code needs SIMD flags on x86-64.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-  target_compile_options(collision_manager_comparison PRIVATE -mavx2 -mfma)
+  target_compile_options(collision_manager_comparison PRIVATE -mavx2 -mfma -march=native)
+  message(STATUS "Compiled with -mavx2 -mfma -march=native")
+else()
+  message(WARNING "Results could be worse, AVX flags wasn't set")
 endif()

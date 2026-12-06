@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <benchmark/benchmark.h>
+#include <chrono>
 #include <coal/broadphase/broadphase_SSaP.h>
 #include <coal/broadphase/broadphase_SaP.h>
 #include <coal/broadphase/broadphase_bruteforce.h>
@@ -16,30 +18,43 @@
 #include <random>
 #include <vamp/collision/environment.hh>
 #include <vamp/collision/factory.hh>
+#include <vamp/collision/validity.hh>
 #include <vamp/vector.hh>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
-static std::mt19937 rng;
+bool spheresOverlap(double dx, double dy, double dz, double first_radius,
+                    double second_radius) {
+  const double radius_sum = first_radius + second_radius;
+  const double distance_squared = std::fma(dx, dx, std::fma(dy, dy, dz * dz));
+  return distance_squared < radius_sum * radius_sum;
+}
 
 struct Sphere {
   std::array<float, 3> center;
   float radius;
+
+  bool collide(const Sphere &other) const {
+    return spheresOverlap(static_cast<double>(center[0]) - other.center[0],
+                          static_cast<double>(center[1]) - other.center[1],
+                          static_cast<double>(center[2]) - other.center[2],
+                          radius, other.radius);
+  }
 };
 
 struct SceneConfig {
-  float sphere_radius = 0.25f;
+  float sphere_radius = 0.5f;
   float half_extent = 10.0f;
   std::uint32_t seed = 42;
 };
@@ -86,7 +101,7 @@ constexpr std::array kWorkloads{
 class CollisionManager {
 public:
   virtual ~CollisionManager() = default;
-  // Call setup before running queries.
+
   virtual void setup(std::span<const Sphere> obstacles) = 0;
   virtual bool collides(const Sphere &query) = 0;
 };
@@ -96,8 +111,6 @@ using CoalManager = coal::BroadPhaseCollisionManager;
 std::unique_ptr<CoalManager> makeCoalManager(ManagerType type,
                                              const HashConfig &config) {
   switch (type) {
-  case ManagerType::Naive:
-    return std::make_unique<coal::NaiveCollisionManager>();
   case ManagerType::SaP:
     return std::make_unique<coal::SaPCollisionManager>();
   case ManagerType::SSaP:
@@ -112,8 +125,9 @@ std::unique_ptr<CoalManager> makeCoalManager(ManagerType type,
     return std::make_unique<coal::SpatialHashingCollisionManager<>>(
         config.cell_size, coal::Vec3s::Constant(-config.half_extent),
         coal::Vec3s::Constant(config.half_extent), config.table_size);
+  case ManagerType::Naive:
   case ManagerType::Vamp:
-    throw std::runtime_error{"VAMP Manager is not implemented yet."};
+    break;
   }
   throw std::invalid_argument{"Unknown Coal manager type"};
 }
@@ -125,23 +139,46 @@ std::unique_ptr<coal::CollisionObject> makeCoalSphere(const Sphere &sphere) {
       coal::Transform3s(coal::Matrix3s::Identity(), coal::Vec3s(x, y, z)));
 }
 
-// bool spheresCollide()
+struct SphereCollisionCallback final : coal::CollisionCallBackBase {
+  bool hit = false;
 
-struct CollisionCallback : coal::CollisionCallBackBase {
-  CollisionCallback() {
-    request.num_max_contacts = 1;
-    request.enable_contact = false;
-  }
+  void init() override { hit = false; }
 
   bool collide(coal::CollisionObject *first,
                coal::CollisionObject *second) override {
-    result.clear();
-    coal::collide(first, second, request, result);
-    return result.isCollision();
+    if (hit)
+      return hit;
+
+    const auto &a =
+        static_cast<const coal::Sphere &>(*first->collisionGeometryPtr());
+    const auto &b =
+        static_cast<const coal::Sphere &>(*second->collisionGeometryPtr());
+
+    const coal::Vec3s delta =
+        first->getTranslation() - second->getTranslation();
+    hit = spheresOverlap(delta.x(), delta.y(), delta.z(), a.radius, b.radius);
+
+    return hit;
+  }
+};
+
+class NaiveAdapter final : public CollisionManager {
+public:
+  void setup(std::span<const Sphere> obstacles) {
+    obstacles_ = std::vector<Sphere>{obstacles.begin(), obstacles.end()};
   }
 
-  coal::CollisionRequest request;
-  coal::CollisionResult result;
+  bool collides(const Sphere &query) {
+    for (const auto &sphere : obstacles_) {
+      if (query.collide(sphere))
+        return true;
+    }
+
+    return false;
+  }
+
+private:
+  std::vector<Sphere> obstacles_;
 };
 
 class CoalAdapter final : public CollisionManager {
@@ -170,15 +207,15 @@ public:
 
   bool collides(const Sphere &query) override {
     auto object = makeCoalSphere(query);
-    CollisionCallback callback;
+    SphereCollisionCallback callback;
     manager_->collide(object.get(), &callback);
-    return callback.result.isCollision();
+    return callback.hit;
   }
 
 private:
   ManagerType type_;
   HashConfig config_;
-  // Coal keeps pointers to the obstacles, so destroy the manager first.
+
   std::vector<std::unique_ptr<coal::CollisionObject>> objects_;
   std::unique_ptr<CoalManager> manager_;
 };
@@ -187,27 +224,59 @@ class VampAdapter final : public CollisionManager {
 public:
   void setup(std::span<const Sphere> obstacles) override {
     vamp::collision::Environment<float> input;
+    input.spheres.reserve(obstacles.size());
     for (const auto &sphere : obstacles) {
       input.spheres.emplace_back(vamp::collision::factory::sphere::array(
           sphere.center, sphere.radius));
     }
+
     input.sort();
-    environment_ = Environment(input);
+
+    constexpr auto width = vamp::FloatVectorWidth;
+    Environment packed;
+    packed.spheres.reserve((input.spheres.size() + width - 1) / width);
+    for (std::size_t base = 0; base < input.spheres.size(); base += width) {
+      std::array<float, width> x, y, z, radius, min_distance;
+      for (std::size_t lane = 0; lane < width; ++lane) {
+        const auto &sphere =
+            input.spheres[std::min(base + lane, input.spheres.size() - 1)];
+        x[lane] = sphere.x;
+        y[lane] = sphere.y;
+        z[lane] = sphere.z;
+        radius[lane] = sphere.r;
+        min_distance[lane] = sphere.min_distance;
+      }
+
+      auto &block = packed.spheres.emplace_back();
+      block.x = Vector(x);
+      block.y = Vector(y);
+      block.z = Vector(z);
+      block.r = Vector(radius);
+      block.min_distance = Vector(min_distance);
+    }
+    environment_ = std::move(packed);
   }
 
   bool collides(const Sphere &query) override {
-    // TODO: Check the query sphere against the packed VAMP environment.
-    throw std::runtime_error{"VampAdapter::collides is not implemented"};
+    const auto &[x, y, z] = query.center;
+    // VAMP ищет корень через _mm_mul_ps(v, _mm_rsqrt_ps(v)) из-за чего страдает
+    // точность. если задача полностью совпадать с наивным решением надо думать
+    // над добавлением EPS к радиусу или собственной реализации поиска коллизий
+    return vamp::sphere_environment_in_collision(environment_, x, y, z,
+                                                 query.radius);
   }
 
 private:
-  using Environment = vamp::collision::Environment<vamp::FloatVector<>>;
+  using Vector = vamp::FloatVector<vamp::FloatVectorWidth>;
+  using Environment = vamp::collision::Environment<Vector>;
   Environment environment_;
 };
 
 std::unique_ptr<CollisionManager> makeManager(ManagerType type,
                                               const HashConfig &config) {
-  if (type == ManagerType::Vamp) {
+  if (type == ManagerType::Naive) {
+    return std::make_unique<NaiveAdapter>();
+  } else if (type == ManagerType::Vamp) {
     return std::make_unique<VampAdapter>();
   }
   return std::make_unique<CoalAdapter>(type, config);
@@ -215,17 +284,20 @@ std::unique_ptr<CollisionManager> makeManager(ManagerType type,
 
 std::vector<Sphere> generateObstacles(std::size_t count,
                                       const SceneConfig &scene) {
-
-  std::uniform_real_distribution<float> coord(-scene.half_extent, scene.half_extent);
+  std::uniform_real_distribution<float> coord(-scene.half_extent,
+                                              scene.half_extent);
   std::uniform_real_distribution<float> length(0.001, scene.sphere_radius);
 
   std::vector<Sphere> obstacles(count);
 
-  for (auto& sphere : obstacles) {
-    sphere.center[0] = coord(rng);
-    sphere.center[1] = coord(rng);
-    sphere.center[2] = coord(rng);
-    sphere.radius = length(rng);
+  std::seed_seq s{scene.seed, 1u};
+  std::mt19937 random(s);
+
+  for (auto &sphere : obstacles) {
+    sphere.center[0] = coord(random);
+    sphere.center[1] = coord(random);
+    sphere.center[2] = coord(random);
+    sphere.radius = length(random);
   }
 
   return obstacles;
@@ -234,27 +306,94 @@ std::vector<Sphere> generateObstacles(std::size_t count,
 std::vector<Sphere> generateQueries(std::span<const Sphere> obstacles,
                                     Workload workload, const SceneConfig &scene,
                                     const QueryConfig &query_config) {
-  // TODO: Generate hit, outside-miss, and random queries.
-  throw std::runtime_error{"generateQueries is not implemented"};
+
+  std::uniform_int_distribution<size_t> index(0, obstacles.size() - 1);
+  std::uniform_real_distribution<float> coord(-scene.half_extent,
+                                              scene.half_extent);
+  std::uniform_real_distribution<float> length(0.001, scene.sphere_radius);
+
+  std::vector<Sphere> queries(query_config.queries_per_workload);
+
+  std::seed_seq s{scene.seed, 2u};
+  std::mt19937 random(s);
+
+  for (auto &query : queries) {
+    query.center[0] = coord(random);
+    query.center[1] = coord(random);
+    query.center[2] = coord(random);
+    query.radius = length(random);
+
+    if (workload == Workload::Hit) {
+      const Sphere &obstacle = obstacles[index(random)];
+      query.center[0] = obstacle.center[0];
+      query.center[1] = obstacle.center[1];
+      query.center[2] = obstacle.center[2];
+    } else if (workload == Workload::OutsideMiss) {
+      query.center[0] = query_config.outside_x;
+    }
+  }
+
+  return queries;
 }
 
-void validateQueries(CollisionManager &manager,
-                     std::span<const Sphere> obstacles,
-                     std::span<const Sphere> queries) {
-  // TODO: Compare the manager's answers with a shared reference outside timing.
-  throw std::runtime_error{"validateQueries is not implemented"};
+std::optional<size_t> validateQueries(CollisionManager &manager,
+                                      std::span<const Sphere> obstacles,
+                                      std::span<const Sphere> queries) {
+
+  size_t hits = 0;
+
+  for (const auto &query : queries) {
+    bool actual_hit = false;
+
+    for (const auto &obstacle : obstacles) {
+      actual_hit |= query.collide(obstacle);
+      if (actual_hit)
+        break;
+    }
+
+    bool manager_hit = manager.collides(query);
+
+    if (actual_hit != manager_hit) {
+      std::cerr << "Naive approach and manager got different answers"
+                << std::endl;
+      return std::nullopt;
+    }
+
+    hits += actual_hit;
+  }
+
+  return hits;
 }
 
 void measureSetup(benchmark::State &state, CollisionManager &manager,
                   std::span<const Sphere> obstacles) {
-  // TODO: Time manager setup independently of obstacle generation.
-  throw std::runtime_error{"measureSetup is not implemented"};
+  for (auto _ : state) {
+    auto start = std::chrono::high_resolution_clock::now();
+
+    manager.setup(obstacles);
+
+    auto end = std::chrono::high_resolution_clock::now();
+    auto elapsed_time =
+        std::chrono::duration_cast<std::chrono::duration<double>>(end - start);
+    state.SetIterationTime(elapsed_time.count());
+  }
 }
 
 void measureQueries(benchmark::State &state, CollisionManager &manager,
                     std::span<const Sphere> queries) {
-  // TODO: Time the query batch against the prepared manager.
-  throw std::runtime_error{"measureQueries is not implemented"};
+  for (auto _ : state) {
+    auto start = std::chrono::high_resolution_clock::now();
+
+    for (const auto &query : queries) {
+      benchmark::DoNotOptimize(manager.collides(query));
+    }
+
+    auto end = std::chrono::high_resolution_clock::now();
+    auto elapsed_time =
+        std::chrono::duration_cast<std::chrono::duration<double>>(end - start);
+    state.SetIterationTime(elapsed_time.count());
+  }
+  state.SetItemsProcessed(state.iterations() * queries.size());
 }
 
 struct MemoryMeasurement {
@@ -262,41 +401,44 @@ struct MemoryMeasurement {
   std::size_t query_peak_bytes;
 };
 
-MemoryMeasurement measureMemory(CollisionManager &manager,
-                                std::span<const Sphere> obstacles,
-                                std::span<const Sphere> queries) {
-  // TODO: Measure peak memory separately during setup and querying.
-  throw std::runtime_error{"measureMemory is not implemented"};
-}
-
 int main(int argc, char **argv) {
   const SceneConfig scene;
   const HashConfig hash;
   const QueryConfig query_config;
-  constexpr std::array scene_sizes{1, 10, 100, 1000, 10000};
+  // constexpr std::array scene_sizes{1, 10, 100, 1000, 5000, 10000};
+  constexpr std::array scene_sizes{ 1000, 5000, 10000, 50000, 100000};
 
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) {
     return 1;
   }
 
-  rng = std::mt19937(scene.seed);
+  std::vector<std::pair<ManagerType, std::string>> ManagersToCheck = {
+      {ManagerType::Naive, "naive"},
+      {ManagerType::TreeArray, "AABBTreeArray"},
+      {ManagerType::Vamp, "vamp"}};
 
-  for (const auto &[type, name] : kManagers) {
-    auto *setup = benchmark::RegisterBenchmark(
-        std::string("initialize/") + name,
-        [type, scene, hash](benchmark::State &state) {
-          const auto obstacles = generateObstacles(state.range(0), scene);
-          auto manager = makeManager(type, hash);
-          measureSetup(state, *manager, obstacles);
-        });
-    
-    setup->Unit(benchmark::kMicrosecond);
-    for (const auto size : scene_sizes) {
-      setup->Arg(size);
-    }
+  std::vector<std::pair<Workload, std::string>> WorkloadsToRun = {
+      // {Workload::OutsideMiss, "outside_miss"},
+      // {Workload::Hit, "hit"},
+      {Workload::Random, "random"}};
 
-    for (const auto &[workload, workload_name] : kWorkloads) {
+  for (const auto &[type, name] : ManagersToCheck) {
+    // auto *setup = benchmark::RegisterBenchmark(
+    //     std::string("initialize/") + name,
+    //     [type, scene, hash](benchmark::State &state) {
+    //       const auto obstacles = generateObstacles(state.range(0), scene);
+    //       auto manager = makeManager(type, hash);
+    //       measureSetup(state, *manager, obstacles);
+    //     });
+
+    // setup->Unit(benchmark::kMicrosecond);
+    // setup->UseManualTime();
+    // for (const auto size : scene_sizes) {
+    //   setup->Arg(size);
+    // }
+
+    for (const auto &[workload, workload_name] : WorkloadsToRun) {
       auto *collision = benchmark::RegisterBenchmark(
           std::string("collision/") + name + '/' + workload_name,
           [type, workload, scene, hash, query_config](benchmark::State &state) {
@@ -307,11 +449,21 @@ int main(int argc, char **argv) {
             auto manager = makeManager(type, hash);
             manager->setup(obstacles);
 
-            validateQueries(*manager, obstacles, queries);
+            std::optional<size_t> hits =
+                validateQueries(*manager, obstacles, queries);
+
+            if (!hits) {
+              state.SkipWithError("Validation failed");
+              return;
+            }
+
+            state.counters["hit_rate"] =
+                static_cast<double>(*hits) / queries.size();
             measureQueries(state, *manager, queries);
           });
 
       collision->Unit(benchmark::kMicrosecond);
+      collision->UseManualTime();
 
       for (const auto size : scene_sizes) {
         collision->Arg(size);
