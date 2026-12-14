@@ -1,0 +1,968 @@
+{
+  "seed": 42,
+  "samples_per_object": 10000,
+  "format": "NumPy .npy, float32 XYZ metres, axes [frame, point, coordinate]",
+  "replacement": "Nested rows relative to frame 0. Resample from the same primitive or translate spatial slabs.",
+  "baselines": [
+    {
+      "robot": "ur5",
+      "scene": "table_pick",
+      "problem_index": 1,
+      "mode": "resample",
+      "translation_m": null,
+      "file": "ur5-table_pick-1.npy",
+      "points_per_cloud": 120000,
+      "frames": [
+        {
+          "frame": 0,
+          "requested_percent": 0,
+          "changed_points": 0,
+          "changed_since_previous": 0,
+          "actual_percent": 0.0
+        },
+        {
+          "frame": 1,
+          "requested_percent": 5,
+          "changed_points": 6000,
+          "changed_since_previous": 6000,
+          "actual_percent": 5.0
+        },
+        {
+          "frame": 2,
+          "requested_percent": 10,
+          "changed_points": 12000,
+          "changed_since_previous": 6000,
+          "actual_percent": 10.0
+        },
+        {
+          "frame": 3,
+          "requested_percent": 15,
+          "changed_points": 18000,
+          "changed_since_previous": 6000,
+          "actual_percent": 15.0
+        },
+        {
+          "frame": 4,
+          "requested_percent": 20,
+          "changed_points": 24000,
+          "changed_since_previous": 6000,
+          "actual_percent": 20.0
+        },
+        {
+          "frame": 5,
+          "requested_percent": 25,
+          "changed_points": 30000,
+          "changed_since_previous": 6000,
+          "actual_percent": 25.0
+        },
+        {
+          "frame": 6,
+          "requested_percent": 30,
+          "changed_points": 36000,
+          "changed_since_previous": 6000,
+          "actual_percent": 30.0
+        },
+        {
+          "frame": 7,
+          "requested_percent": 35,
+          "changed_points": 42000,
+          "changed_since_previous": 6000,
+          "actual_percent": 35.0
+        },
+        {
+          "frame": 8,
+          "requested_percent": 40,
+          "changed_points": 48000,
+          "changed_since_previous": 6000,
+          "actual_percent": 40.0
+        },
+        {
+          "frame": 9,
+          "requested_percent": 45,
+          "changed_points": 54000,
+          "changed_since_previous": 6000,
+          "actual_percent": 45.0
+        },
+        {
+          "frame": 10,
+          "requested_percent": 50,
+          "changed_points": 60000,
+          "changed_since_previous": 6000,
+          "actual_percent": 50.0
+        },
+        {
+          "frame": 11,
+          "requested_percent": 55,
+          "changed_points": 66000,
+          "changed_since_previous": 6000,
+          "actual_percent": 55.0
+        },
+        {
+          "frame": 12,
+          "requested_percent": 60,
+          "changed_points": 72000,
+          "changed_since_previous": 6000,
+          "actual_percent": 60.0
+        },
+        {
+          "frame": 13,
+          "requested_percent": 65,
+          "changed_points": 78000,
+          "changed_since_previous": 6000,
+          "actual_percent": 65.0
+        },
+        {
+          "frame": 14,
+          "requested_percent": 70,
+          "changed_points": 84000,
+          "changed_since_previous": 6000,
+          "actual_percent": 70.0
+        },
+        {
+          "frame": 15,
+          "requested_percent": 75,
+          "changed_points": 90000,
+          "changed_since_previous": 6000,
+          "actual_percent": 75.0
+        },
+        {
+          "frame": 16,
+          "requested_percent": 80,
+          "changed_points": 96000,
+          "changed_since_previous": 6000,
+          "actual_percent": 80.0
+        },
+        {
+          "frame": 17,
+          "requested_percent": 85,
+          "changed_points": 102000,
+          "changed_since_previous": 6000,
+          "actual_percent": 85.0
+        },
+        {
+          "frame": 18,
+          "requested_percent": 90,
+          "changed_points": 108000,
+          "changed_since_previous": 6000,
+          "actual_percent": 90.0
+        },
+        {
+          "frame": 19,
+          "requested_percent": 95,
+          "changed_points": 114000,
+          "changed_since_previous": 6000,
+          "actual_percent": 95.0
+        },
+        {
+          "frame": 20,
+          "requested_percent": 100,
+          "changed_points": 120000,
+          "changed_since_previous": 6000,
+          "actual_percent": 100.0
+        }
+      ]
+    },
+    {
+      "robot": "ur5",
+      "scene": "table_pick",
+      "problem_index": 1,
+      "mode": "sweep",
+      "translation_m": [
+        0.0,
+        -0.4000000059604645,
+        0.0
+      ],
+      "file": "ur5-table_pick-1-sweep.npy",
+      "points_per_cloud": 120000,
+      "frames": [
+        {
+          "frame": 0,
+          "requested_percent": 0,
+          "changed_points": 0,
+          "changed_since_previous": 0,
+          "actual_percent": 0.0
+        },
+        {
+          "frame": 1,
+          "requested_percent": 5,
+          "changed_points": 6000,
+          "changed_since_previous": 6000,
+          "actual_percent": 5.0
+        },
+        {
+          "frame": 2,
+          "requested_percent": 10,
+          "changed_points": 12000,
+          "changed_since_previous": 6000,
+          "actual_percent": 10.0
+        },
+        {
+          "frame": 3,
+          "requested_percent": 15,
+          "changed_points": 18000,
+          "changed_since_previous": 6000,
+          "actual_percent": 15.0
+        },
+        {
+          "frame": 4,
+          "requested_percent": 20,
+          "changed_points": 24000,
+          "changed_since_previous": 6000,
+          "actual_percent": 20.0
+        },
+        {
+          "frame": 5,
+          "requested_percent": 25,
+          "changed_points": 30000,
+          "changed_since_previous": 6000,
+          "actual_percent": 25.0
+        },
+        {
+          "frame": 6,
+          "requested_percent": 30,
+          "changed_points": 36000,
+          "changed_since_previous": 6000,
+          "actual_percent": 30.0
+        },
+        {
+          "frame": 7,
+          "requested_percent": 35,
+          "changed_points": 42000,
+          "changed_since_previous": 6000,
+          "actual_percent": 35.0
+        },
+        {
+          "frame": 8,
+          "requested_percent": 40,
+          "changed_points": 48000,
+          "changed_since_previous": 6000,
+          "actual_percent": 40.0
+        },
+        {
+          "frame": 9,
+          "requested_percent": 45,
+          "changed_points": 54000,
+          "changed_since_previous": 6000,
+          "actual_percent": 45.0
+        },
+        {
+          "frame": 10,
+          "requested_percent": 50,
+          "changed_points": 60000,
+          "changed_since_previous": 6000,
+          "actual_percent": 50.0
+        },
+        {
+          "frame": 11,
+          "requested_percent": 55,
+          "changed_points": 66000,
+          "changed_since_previous": 6000,
+          "actual_percent": 55.0
+        },
+        {
+          "frame": 12,
+          "requested_percent": 60,
+          "changed_points": 72000,
+          "changed_since_previous": 6000,
+          "actual_percent": 60.0
+        },
+        {
+          "frame": 13,
+          "requested_percent": 65,
+          "changed_points": 78000,
+          "changed_since_previous": 6000,
+          "actual_percent": 65.0
+        },
+        {
+          "frame": 14,
+          "requested_percent": 70,
+          "changed_points": 84000,
+          "changed_since_previous": 6000,
+          "actual_percent": 70.0
+        },
+        {
+          "frame": 15,
+          "requested_percent": 75,
+          "changed_points": 90000,
+          "changed_since_previous": 6000,
+          "actual_percent": 75.0
+        },
+        {
+          "frame": 16,
+          "requested_percent": 80,
+          "changed_points": 96000,
+          "changed_since_previous": 6000,
+          "actual_percent": 80.0
+        },
+        {
+          "frame": 17,
+          "requested_percent": 85,
+          "changed_points": 102000,
+          "changed_since_previous": 6000,
+          "actual_percent": 85.0
+        },
+        {
+          "frame": 18,
+          "requested_percent": 90,
+          "changed_points": 108000,
+          "changed_since_previous": 6000,
+          "actual_percent": 90.0
+        },
+        {
+          "frame": 19,
+          "requested_percent": 95,
+          "changed_points": 114000,
+          "changed_since_previous": 6000,
+          "actual_percent": 95.0
+        },
+        {
+          "frame": 20,
+          "requested_percent": 100,
+          "changed_points": 120000,
+          "changed_since_previous": 6000,
+          "actual_percent": 100.0
+        }
+      ]
+    },
+    {
+      "robot": "panda",
+      "scene": "bookshelf_tall",
+      "problem_index": 1,
+      "mode": "resample",
+      "translation_m": null,
+      "file": "panda-bookshelf_tall-1.npy",
+      "points_per_cloud": 150000,
+      "frames": [
+        {
+          "frame": 0,
+          "requested_percent": 0,
+          "changed_points": 0,
+          "changed_since_previous": 0,
+          "actual_percent": 0.0
+        },
+        {
+          "frame": 1,
+          "requested_percent": 5,
+          "changed_points": 7500,
+          "changed_since_previous": 7500,
+          "actual_percent": 5.0
+        },
+        {
+          "frame": 2,
+          "requested_percent": 10,
+          "changed_points": 15000,
+          "changed_since_previous": 7500,
+          "actual_percent": 10.0
+        },
+        {
+          "frame": 3,
+          "requested_percent": 15,
+          "changed_points": 22500,
+          "changed_since_previous": 7500,
+          "actual_percent": 15.0
+        },
+        {
+          "frame": 4,
+          "requested_percent": 20,
+          "changed_points": 30000,
+          "changed_since_previous": 7500,
+          "actual_percent": 20.0
+        },
+        {
+          "frame": 5,
+          "requested_percent": 25,
+          "changed_points": 37500,
+          "changed_since_previous": 7500,
+          "actual_percent": 25.0
+        },
+        {
+          "frame": 6,
+          "requested_percent": 30,
+          "changed_points": 45000,
+          "changed_since_previous": 7500,
+          "actual_percent": 30.0
+        },
+        {
+          "frame": 7,
+          "requested_percent": 35,
+          "changed_points": 52500,
+          "changed_since_previous": 7500,
+          "actual_percent": 35.0
+        },
+        {
+          "frame": 8,
+          "requested_percent": 40,
+          "changed_points": 60000,
+          "changed_since_previous": 7500,
+          "actual_percent": 40.0
+        },
+        {
+          "frame": 9,
+          "requested_percent": 45,
+          "changed_points": 67500,
+          "changed_since_previous": 7500,
+          "actual_percent": 45.0
+        },
+        {
+          "frame": 10,
+          "requested_percent": 50,
+          "changed_points": 75000,
+          "changed_since_previous": 7500,
+          "actual_percent": 50.0
+        },
+        {
+          "frame": 11,
+          "requested_percent": 55,
+          "changed_points": 82500,
+          "changed_since_previous": 7500,
+          "actual_percent": 55.0
+        },
+        {
+          "frame": 12,
+          "requested_percent": 60,
+          "changed_points": 90000,
+          "changed_since_previous": 7500,
+          "actual_percent": 60.0
+        },
+        {
+          "frame": 13,
+          "requested_percent": 65,
+          "changed_points": 97500,
+          "changed_since_previous": 7500,
+          "actual_percent": 65.0
+        },
+        {
+          "frame": 14,
+          "requested_percent": 70,
+          "changed_points": 105000,
+          "changed_since_previous": 7500,
+          "actual_percent": 70.0
+        },
+        {
+          "frame": 15,
+          "requested_percent": 75,
+          "changed_points": 112500,
+          "changed_since_previous": 7500,
+          "actual_percent": 75.0
+        },
+        {
+          "frame": 16,
+          "requested_percent": 80,
+          "changed_points": 120000,
+          "changed_since_previous": 7500,
+          "actual_percent": 80.0
+        },
+        {
+          "frame": 17,
+          "requested_percent": 85,
+          "changed_points": 127500,
+          "changed_since_previous": 7500,
+          "actual_percent": 85.0
+        },
+        {
+          "frame": 18,
+          "requested_percent": 90,
+          "changed_points": 135000,
+          "changed_since_previous": 7500,
+          "actual_percent": 90.0
+        },
+        {
+          "frame": 19,
+          "requested_percent": 95,
+          "changed_points": 142500,
+          "changed_since_previous": 7500,
+          "actual_percent": 95.0
+        },
+        {
+          "frame": 20,
+          "requested_percent": 100,
+          "changed_points": 150000,
+          "changed_since_previous": 7500,
+          "actual_percent": 100.0
+        }
+      ]
+    },
+    {
+      "robot": "panda",
+      "scene": "bookshelf_tall",
+      "problem_index": 1,
+      "mode": "sweep",
+      "translation_m": [
+        -0.4000000059604645,
+        0.0,
+        0.0
+      ],
+      "file": "panda-bookshelf_tall-1-sweep.npy",
+      "points_per_cloud": 150000,
+      "frames": [
+        {
+          "frame": 0,
+          "requested_percent": 0,
+          "changed_points": 0,
+          "changed_since_previous": 0,
+          "actual_percent": 0.0
+        },
+        {
+          "frame": 1,
+          "requested_percent": 5,
+          "changed_points": 7500,
+          "changed_since_previous": 7500,
+          "actual_percent": 5.0
+        },
+        {
+          "frame": 2,
+          "requested_percent": 10,
+          "changed_points": 15000,
+          "changed_since_previous": 7500,
+          "actual_percent": 10.0
+        },
+        {
+          "frame": 3,
+          "requested_percent": 15,
+          "changed_points": 22500,
+          "changed_since_previous": 7500,
+          "actual_percent": 15.0
+        },
+        {
+          "frame": 4,
+          "requested_percent": 20,
+          "changed_points": 30000,
+          "changed_since_previous": 7500,
+          "actual_percent": 20.0
+        },
+        {
+          "frame": 5,
+          "requested_percent": 25,
+          "changed_points": 37500,
+          "changed_since_previous": 7500,
+          "actual_percent": 25.0
+        },
+        {
+          "frame": 6,
+          "requested_percent": 30,
+          "changed_points": 45000,
+          "changed_since_previous": 7500,
+          "actual_percent": 30.0
+        },
+        {
+          "frame": 7,
+          "requested_percent": 35,
+          "changed_points": 52500,
+          "changed_since_previous": 7500,
+          "actual_percent": 35.0
+        },
+        {
+          "frame": 8,
+          "requested_percent": 40,
+          "changed_points": 60000,
+          "changed_since_previous": 7500,
+          "actual_percent": 40.0
+        },
+        {
+          "frame": 9,
+          "requested_percent": 45,
+          "changed_points": 67500,
+          "changed_since_previous": 7500,
+          "actual_percent": 45.0
+        },
+        {
+          "frame": 10,
+          "requested_percent": 50,
+          "changed_points": 75000,
+          "changed_since_previous": 7500,
+          "actual_percent": 50.0
+        },
+        {
+          "frame": 11,
+          "requested_percent": 55,
+          "changed_points": 82500,
+          "changed_since_previous": 7500,
+          "actual_percent": 55.0
+        },
+        {
+          "frame": 12,
+          "requested_percent": 60,
+          "changed_points": 90000,
+          "changed_since_previous": 7500,
+          "actual_percent": 60.0
+        },
+        {
+          "frame": 13,
+          "requested_percent": 65,
+          "changed_points": 97500,
+          "changed_since_previous": 7500,
+          "actual_percent": 65.0
+        },
+        {
+          "frame": 14,
+          "requested_percent": 70,
+          "changed_points": 105000,
+          "changed_since_previous": 7500,
+          "actual_percent": 70.0
+        },
+        {
+          "frame": 15,
+          "requested_percent": 75,
+          "changed_points": 112500,
+          "changed_since_previous": 7500,
+          "actual_percent": 75.0
+        },
+        {
+          "frame": 16,
+          "requested_percent": 80,
+          "changed_points": 120000,
+          "changed_since_previous": 7500,
+          "actual_percent": 80.0
+        },
+        {
+          "frame": 17,
+          "requested_percent": 85,
+          "changed_points": 127500,
+          "changed_since_previous": 7500,
+          "actual_percent": 85.0
+        },
+        {
+          "frame": 18,
+          "requested_percent": 90,
+          "changed_points": 135000,
+          "changed_since_previous": 7500,
+          "actual_percent": 90.0
+        },
+        {
+          "frame": 19,
+          "requested_percent": 95,
+          "changed_points": 142500,
+          "changed_since_previous": 7500,
+          "actual_percent": 95.0
+        },
+        {
+          "frame": 20,
+          "requested_percent": 100,
+          "changed_points": 150000,
+          "changed_since_previous": 7500,
+          "actual_percent": 100.0
+        }
+      ]
+    },
+    {
+      "robot": "fetch",
+      "scene": "cage",
+      "problem_index": 1,
+      "mode": "resample",
+      "translation_m": null,
+      "file": "fetch-cage-1.npy",
+      "points_per_cloud": 80000,
+      "frames": [
+        {
+          "frame": 0,
+          "requested_percent": 0,
+          "changed_points": 0,
+          "changed_since_previous": 0,
+          "actual_percent": 0.0
+        },
+        {
+          "frame": 1,
+          "requested_percent": 5,
+          "changed_points": 4000,
+          "changed_since_previous": 4000,
+          "actual_percent": 5.0
+        },
+        {
+          "frame": 2,
+          "requested_percent": 10,
+          "changed_points": 8000,
+          "changed_since_previous": 4000,
+          "actual_percent": 10.0
+        },
+        {
+          "frame": 3,
+          "requested_percent": 15,
+          "changed_points": 12000,
+          "changed_since_previous": 4000,
+          "actual_percent": 15.0
+        },
+        {
+          "frame": 4,
+          "requested_percent": 20,
+          "changed_points": 16000,
+          "changed_since_previous": 4000,
+          "actual_percent": 20.0
+        },
+        {
+          "frame": 5,
+          "requested_percent": 25,
+          "changed_points": 20000,
+          "changed_since_previous": 4000,
+          "actual_percent": 25.0
+        },
+        {
+          "frame": 6,
+          "requested_percent": 30,
+          "changed_points": 24000,
+          "changed_since_previous": 4000,
+          "actual_percent": 30.0
+        },
+        {
+          "frame": 7,
+          "requested_percent": 35,
+          "changed_points": 28000,
+          "changed_since_previous": 4000,
+          "actual_percent": 35.0
+        },
+        {
+          "frame": 8,
+          "requested_percent": 40,
+          "changed_points": 32000,
+          "changed_since_previous": 4000,
+          "actual_percent": 40.0
+        },
+        {
+          "frame": 9,
+          "requested_percent": 45,
+          "changed_points": 36000,
+          "changed_since_previous": 4000,
+          "actual_percent": 45.0
+        },
+        {
+          "frame": 10,
+          "requested_percent": 50,
+          "changed_points": 40000,
+          "changed_since_previous": 4000,
+          "actual_percent": 50.0
+        },
+        {
+          "frame": 11,
+          "requested_percent": 55,
+          "changed_points": 44000,
+          "changed_since_previous": 4000,
+          "actual_percent": 55.0
+        },
+        {
+          "frame": 12,
+          "requested_percent": 60,
+          "changed_points": 48000,
+          "changed_since_previous": 4000,
+          "actual_percent": 60.0
+        },
+        {
+          "frame": 13,
+          "requested_percent": 65,
+          "changed_points": 52000,
+          "changed_since_previous": 4000,
+          "actual_percent": 65.0
+        },
+        {
+          "frame": 14,
+          "requested_percent": 70,
+          "changed_points": 56000,
+          "changed_since_previous": 4000,
+          "actual_percent": 70.0
+        },
+        {
+          "frame": 15,
+          "requested_percent": 75,
+          "changed_points": 60000,
+          "changed_since_previous": 4000,
+          "actual_percent": 75.0
+        },
+        {
+          "frame": 16,
+          "requested_percent": 80,
+          "changed_points": 64000,
+          "changed_since_previous": 4000,
+          "actual_percent": 80.0
+        },
+        {
+          "frame": 17,
+          "requested_percent": 85,
+          "changed_points": 68000,
+          "changed_since_previous": 4000,
+          "actual_percent": 85.0
+        },
+        {
+          "frame": 18,
+          "requested_percent": 90,
+          "changed_points": 72000,
+          "changed_since_previous": 4000,
+          "actual_percent": 90.0
+        },
+        {
+          "frame": 19,
+          "requested_percent": 95,
+          "changed_points": 76000,
+          "changed_since_previous": 4000,
+          "actual_percent": 95.0
+        },
+        {
+          "frame": 20,
+          "requested_percent": 100,
+          "changed_points": 80000,
+          "changed_since_previous": 4000,
+          "actual_percent": 100.0
+        }
+      ]
+    },
+    {
+      "robot": "fetch",
+      "scene": "cage",
+      "problem_index": 1,
+      "mode": "sweep",
+      "translation_m": [
+        0.0,
+        0.4000000059604645,
+        0.0
+      ],
+      "file": "fetch-cage-1-sweep.npy",
+      "points_per_cloud": 80000,
+      "frames": [
+        {
+          "frame": 0,
+          "requested_percent": 0,
+          "changed_points": 0,
+          "changed_since_previous": 0,
+          "actual_percent": 0.0
+        },
+        {
+          "frame": 1,
+          "requested_percent": 5,
+          "changed_points": 4000,
+          "changed_since_previous": 4000,
+          "actual_percent": 5.0
+        },
+        {
+          "frame": 2,
+          "requested_percent": 10,
+          "changed_points": 8000,
+          "changed_since_previous": 4000,
+          "actual_percent": 10.0
+        },
+        {
+          "frame": 3,
+          "requested_percent": 15,
+          "changed_points": 12000,
+          "changed_since_previous": 4000,
+          "actual_percent": 15.0
+        },
+        {
+          "frame": 4,
+          "requested_percent": 20,
+          "changed_points": 16000,
+          "changed_since_previous": 4000,
+          "actual_percent": 20.0
+        },
+        {
+          "frame": 5,
+          "requested_percent": 25,
+          "changed_points": 20000,
+          "changed_since_previous": 4000,
+          "actual_percent": 25.0
+        },
+        {
+          "frame": 6,
+          "requested_percent": 30,
+          "changed_points": 24000,
+          "changed_since_previous": 4000,
+          "actual_percent": 30.0
+        },
+        {
+          "frame": 7,
+          "requested_percent": 35,
+          "changed_points": 28000,
+          "changed_since_previous": 4000,
+          "actual_percent": 35.0
+        },
+        {
+          "frame": 8,
+          "requested_percent": 40,
+          "changed_points": 32000,
+          "changed_since_previous": 4000,
+          "actual_percent": 40.0
+        },
+        {
+          "frame": 9,
+          "requested_percent": 45,
+          "changed_points": 36000,
+          "changed_since_previous": 4000,
+          "actual_percent": 45.0
+        },
+        {
+          "frame": 10,
+          "requested_percent": 50,
+          "changed_points": 40000,
+          "changed_since_previous": 4000,
+          "actual_percent": 50.0
+        },
+        {
+          "frame": 11,
+          "requested_percent": 55,
+          "changed_points": 44000,
+          "changed_since_previous": 4000,
+          "actual_percent": 55.0
+        },
+        {
+          "frame": 12,
+          "requested_percent": 60,
+          "changed_points": 48000,
+          "changed_since_previous": 4000,
+          "actual_percent": 60.0
+        },
+        {
+          "frame": 13,
+          "requested_percent": 65,
+          "changed_points": 52000,
+          "changed_since_previous": 4000,
+          "actual_percent": 65.0
+        },
+        {
+          "frame": 14,
+          "requested_percent": 70,
+          "changed_points": 56000,
+          "changed_since_previous": 4000,
+          "actual_percent": 70.0
+        },
+        {
+          "frame": 15,
+          "requested_percent": 75,
+          "changed_points": 60000,
+          "changed_since_previous": 4000,
+          "actual_percent": 75.0
+        },
+        {
+          "frame": 16,
+          "requested_percent": 80,
+          "changed_points": 64000,
+          "changed_since_previous": 4000,
+          "actual_percent": 80.0
+        },
+        {
+          "frame": 17,
+          "requested_percent": 85,
+          "changed_points": 68000,
+          "changed_since_previous": 4000,
+          "actual_percent": 85.0
+        },
+        {
+          "frame": 18,
+          "requested_percent": 90,
+          "changed_points": 72000,
+          "changed_since_previous": 4000,
+          "actual_percent": 90.0
+        },
+        {
+          "frame": 19,
+          "requested_percent": 95,
+          "changed_points": 76000,
+          "changed_since_previous": 4000,
+          "actual_percent": 95.0
+        },
+        {
+          "frame": 20,
+          "requested_percent": 100,
+          "changed_points": 80000,
+          "changed_since_previous": 4000,
+          "actual_percent": 100.0
+        }
+      ]
+    }
+  ]
+}
