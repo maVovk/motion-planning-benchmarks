@@ -1,0 +1,11 @@
+{
+  "source": "038145d:vcc-reproduction/vamp-vcc/src/vamp/constants.py and check_diversity.py",
+  "units": "m",
+  "point_radius": 0.0025,
+  "centervox_step": 0.031,
+  "robots": {
+    "ur5": {"origin": [0, 0, 0.91], "range": 1.2},
+    "panda": {"origin": [0, 0, 0], "range": 1.19},
+    "fetch": {"origin": [0, 0, 0.4], "range": 1.5}
+  }
+}
