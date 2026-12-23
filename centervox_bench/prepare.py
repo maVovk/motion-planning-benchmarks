@@ -25,6 +25,9 @@ assert lazy.count('std::memset(hierarchy_pool.get(),') == 1
 Path('lazy.hh').write_text(prefix.replace('vamp::collision', 'lazy') + '\n'.join(
     line for line in lazy.splitlines() if 'std::memset(hierarchy_pool.get(),' not in line))
 
+if "--headers-only" in sys.argv:
+    sys.exit(0)
+
 # Load the repository's scene and point sampling functions without building VAMP bindings.
 sys.path.insert(0, str(root/'src/vamp'))
 from transformations import (identity_matrix, translation_matrix, quaternion_matrix, translation_from_matrix,

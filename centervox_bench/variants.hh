@@ -96,13 +96,42 @@ struct Batch : Geometry {
 #ifndef __AVX2__
     return storage.run(pc,R,s);
 #else
+    Cloud result;
+    result.reserve(min(pc.size(),size_t(cells/20)));
+    filter<false>(pc,result);
+    return result;
+#endif
+  }
+
+#ifdef __AVX2__
+  // Only for a native buffer whose original points need not survive.
+  void compact(Cloud &pc) {
+    pc.resize(filter<true>(pc,pc));
+  }
+
+private:
+  template<bool inplace>
+  size_t filter(const Cloud &pc, Cloud &result) {
     auto &grid=storage.grid;
     auto &touched=storage.touched;
     grid.resize(cells,{INFINITY,0});
-    Cloud result;
-    result.reserve(min(pc.size(),size_t(cells/20)));
+    unsigned count=0;
     auto put=[&](unsigned key,float d,const P &p) {
-      update(grid[key],d,p,result,[&]{ touched.push_back(key); });
+      if constexpr (inplace) {
+        // At input i at most i slots exist. Lanes commit in ascending order,
+        // so neither appending nor replacing can overwrite unread input.
+        auto &slot=grid[key];
+        if (d<slot.dist) {
+          if (slot.dist==INFINITY) {
+            touched.push_back(key);
+            slot.id=count++;
+          }
+          result[slot.id]=p;
+          slot.dist=d;
+        }
+      } else {
+        update(grid[key],d,p,result,[&]{ touched.push_back(key); });
+      }
     };
     auto width=_mm256_set1_epi32(w);
     auto coord=[&](__m256 x) {
@@ -146,7 +175,7 @@ struct Batch : Geometry {
     }
     for (auto key : touched) grid[key].dist=INFINITY;
     touched.clear();
-    return result;
-#endif
+    return inplace ? count : result.size();
   }
+#endif
 };

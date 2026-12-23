@@ -1,5 +1,7 @@
 # CenterVox on x86-64
 
+[Python end-to-end results](python/README.md) include sampling and conversions. The regular fused binding reduced wall time from 37.20 to 15.16 ms (2.45×).
+
 **Use the reusable AVX2 grid for 31 mm Panda clouds.** Across 700 changing scenes, native filtering plus unchanged MVT construction dropped from **2,401 to 510 µs** (4.70×, 700 wins). Against a reusable hierarchy it was 1.95× faster. MVT construction alone stayed near 75 µs. Python conversion, planning and queries were outside the test.
 
 | Native pipeline | Filter µs | MVT µs | Total µs | Total p95 µs |
