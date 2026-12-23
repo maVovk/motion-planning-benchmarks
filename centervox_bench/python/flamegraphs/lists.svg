@@ -1,0 +1,2986 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" width="1500" height="486" onload="init(evt)" viewBox="0 0 1500 486" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<!-- Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples. -->
+<!-- NOTES:  -->
+<defs>
+	<linearGradient id="background" y1="0" y2="1" x1="0" x2="0" >
+		<stop stop-color="#eeeeee" offset="5%" />
+		<stop stop-color="#eeeeb0" offset="95%" />
+	</linearGradient>
+</defs>
+<style type="text/css">
+	text { font-family:Verdana; font-size:12px; fill:rgb(0,0,0); }
+	#search, #ignorecase { opacity:0.1; cursor:pointer; }
+	#search:hover, #search.show, #ignorecase:hover, #ignorecase.show { opacity:1; }
+	#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+	#title { text-anchor:middle; font-size:17px}
+	#unzoom { cursor:pointer; }
+	#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+	.hide { display:none; }
+	.parent { opacity:0.5; }
+</style>
+<script type="text/ecmascript">
+<![CDATA[
+	"use strict";
+	var details, searchbtn, unzoombtn, matchedtxt, svg, searching, currentSearchTerm, ignorecase, ignorecaseBtn;
+	function init(evt) {
+		details = document.getElementById("details").firstChild;
+		searchbtn = document.getElementById("search");
+		ignorecaseBtn = document.getElementById("ignorecase");
+		unzoombtn = document.getElementById("unzoom");
+		matchedtxt = document.getElementById("matched");
+		svg = document.getElementsByTagName("svg")[0];
+		searching = 0;
+		currentSearchTerm = null;
+
+		// use GET parameters to restore a flamegraphs state.
+		var params = get_params();
+		if (params.x && params.y)
+			zoom(find_group(document.querySelector('[x="' + params.x + '"][y="' + params.y + '"]')));
+                if (params.s) search(params.s);
+	}
+
+	// event listeners
+	window.addEventListener("click", function(e) {
+		var target = find_group(e.target);
+		if (target) {
+			if (target.nodeName == "a") {
+				if (e.ctrlKey === false) return;
+				e.preventDefault();
+			}
+			if (target.classList.contains("parent")) unzoom(true);
+			zoom(target);
+			if (!document.querySelector('.parent')) {
+				// we have basically done a clearzoom so clear the url
+				var params = get_params();
+				if (params.x) delete params.x;
+				if (params.y) delete params.y;
+				history.replaceState(null, null, parse_params(params));
+				unzoombtn.classList.add("hide");
+				return;
+			}
+
+			// set parameters for zoom state
+			var el = target.querySelector("rect");
+			if (el && el.attributes && el.attributes.y && el.attributes._orig_x) {
+				var params = get_params()
+				params.x = el.attributes._orig_x.value;
+				params.y = el.attributes.y.value;
+				history.replaceState(null, null, parse_params(params));
+			}
+		}
+		else if (e.target.id == "unzoom") clearzoom();
+		else if (e.target.id == "search") search_prompt();
+		else if (e.target.id == "ignorecase") toggle_ignorecase();
+	}, false)
+
+	// mouse-over for info
+	// show
+	window.addEventListener("mouseover", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = "Function: " + g_to_text(target);
+	}, false)
+
+	// clear
+	window.addEventListener("mouseout", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = ' ';
+	}, false)
+
+	// ctrl-F for search
+	// ctrl-I to toggle case-sensitive search
+	window.addEventListener("keydown",function (e) {
+		if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+			e.preventDefault();
+			search_prompt();
+		}
+		else if (e.ctrlKey && e.keyCode === 73) {
+			e.preventDefault();
+			toggle_ignorecase();
+		}
+	}, false)
+
+	// functions
+	function get_params() {
+		var params = {};
+		var paramsarr = window.location.search.substr(1).split('&');
+		for (var i = 0; i < paramsarr.length; ++i) {
+			var tmp = paramsarr[i].split("=");
+			if (!tmp[0] || !tmp[1]) continue;
+			params[tmp[0]]  = decodeURIComponent(tmp[1]);
+		}
+		return params;
+	}
+	function parse_params(params) {
+		var uri = "?";
+		for (var key in params) {
+			uri += key + '=' + encodeURIComponent(params[key]) + '&';
+		}
+		if (uri.slice(-1) == "&")
+			uri = uri.substring(0, uri.length - 1);
+		if (uri == '?')
+			uri = window.location.href.split('?')[0];
+		return uri;
+	}
+	function find_child(node, selector) {
+		var children = node.querySelectorAll(selector);
+		if (children.length) return children[0];
+	}
+	function find_group(node) {
+		var parent = node.parentElement;
+		if (!parent) return;
+		if (parent.id == "frames") return node;
+		return find_group(parent);
+	}
+	function orig_save(e, attr, val) {
+		if (e.attributes["_orig_" + attr] != undefined) return;
+		if (e.attributes[attr] == undefined) return;
+		if (val == undefined) val = e.attributes[attr].value;
+		e.setAttribute("_orig_" + attr, val);
+	}
+	function orig_load(e, attr) {
+		if (e.attributes["_orig_"+attr] == undefined) return;
+		e.attributes[attr].value = e.attributes["_orig_" + attr].value;
+		e.removeAttribute("_orig_"+attr);
+	}
+	function g_to_text(e) {
+		var text = find_child(e, "title").firstChild.nodeValue;
+		return (text)
+	}
+	function g_to_func(e) {
+		var func = g_to_text(e);
+		// if there's any manipulation we want to do to the function
+		// name before it's searched, do it here before returning.
+		return (func);
+	}
+	function update_text(e) {
+		var r = find_child(e, "rect");
+		var t = find_child(e, "text");
+		var w = parseFloat(r.attributes.width.value) -3;
+		var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+		t.attributes.x.value = parseFloat(r.attributes.x.value) + 3;
+
+		// Smaller than this size won't fit anything
+		if (w < 2 * 12 * 0.59) {
+			t.textContent = "";
+			return;
+		}
+
+		t.textContent = txt;
+		var sl = t.getSubStringLength(0, txt.length);
+		// check if only whitespace or if we can fit the entire string into width w
+		if (/^ *$/.test(txt) || sl < w)
+			return;
+
+		// this isn't perfect, but gives a good starting point
+		// and avoids calling getSubStringLength too often
+		var start = Math.floor((w/sl) * txt.length);
+		for (var x = start; x > 0; x = x-2) {
+			if (t.getSubStringLength(0, x + 2) <= w) {
+				t.textContent = txt.substring(0, x) + "..";
+				return;
+			}
+		}
+		t.textContent = "";
+	}
+
+	// zoom
+	function zoom_reset(e) {
+		if (e.attributes != undefined) {
+			orig_load(e, "x");
+			orig_load(e, "width");
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_reset(c[i]);
+		}
+	}
+	function zoom_child(e, x, ratio) {
+		if (e.attributes != undefined) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = (parseFloat(e.attributes.x.value) - x - 10) * ratio + 10;
+				if (e.tagName == "text")
+					e.attributes.x.value = find_child(e.parentNode, "rect[x]").attributes.x.value + 3;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseFloat(e.attributes.width.value) * ratio;
+			}
+		}
+
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_child(c[i], x - 10, ratio);
+		}
+	}
+	function zoom_parent(e) {
+		if (e.attributes) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = 10;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseInt(svg.width.baseVal.value) - (10 * 2);
+			}
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_parent(c[i]);
+		}
+	}
+	function zoom(node) {
+		var attr = find_child(node, "rect").attributes;
+		var width = parseFloat(attr.width.value);
+		var xmin = parseFloat(attr.x.value);
+		var xmax = parseFloat(xmin + width);
+		var ymin = parseFloat(attr.y.value);
+		var ratio = (svg.width.baseVal.value - 2 * 10) / width;
+
+		// XXX: Workaround for JavaScript float issues (fix me)
+		var fudge = 0.0001;
+
+		unzoombtn.classList.remove("hide");
+
+		var el = document.getElementById("frames").children;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var a = find_child(e, "rect").attributes;
+			var ex = parseFloat(a.x.value);
+			var ew = parseFloat(a.width.value);
+			var upstack;
+			// Is it an ancestor
+			if (0 == 0) {
+				upstack = parseFloat(a.y.value) > ymin;
+			} else {
+				upstack = parseFloat(a.y.value) < ymin;
+			}
+			if (upstack) {
+				// Direct ancestor
+				if (ex <= xmin && (ex+ew+fudge) >= xmax) {
+					e.classList.add("parent");
+					zoom_parent(e);
+					update_text(e);
+				}
+				// not in current path
+				else
+					e.classList.add("hide");
+			}
+			// Children maybe
+			else {
+				// no common path
+				if (ex < xmin || ex + fudge >= xmax) {
+					e.classList.add("hide");
+				}
+				else {
+					zoom_child(e, xmin, ratio);
+					update_text(e);
+				}
+			}
+		}
+		search();
+	}
+	function unzoom(dont_update_text) {
+		unzoombtn.classList.add("hide");
+		var el = document.getElementById("frames").children;
+		for(var i = 0; i < el.length; i++) {
+			el[i].classList.remove("parent");
+			el[i].classList.remove("hide");
+			zoom_reset(el[i]);
+			if(!dont_update_text) update_text(el[i]);
+		}
+		search();
+	}
+	function clearzoom() {
+		unzoom();
+
+		// remove zoom state
+		var params = get_params();
+		if (params.x) delete params.x;
+		if (params.y) delete params.y;
+		history.replaceState(null, null, parse_params(params));
+	}
+
+	// search
+	function toggle_ignorecase() {
+		ignorecase = !ignorecase;
+		if (ignorecase) {
+			ignorecaseBtn.classList.add("show");
+		} else {
+			ignorecaseBtn.classList.remove("show");
+		}
+		reset_search();
+		search();
+	}
+	function reset_search() {
+		var el = document.querySelectorAll("#frames rect");
+		for (var i = 0; i < el.length; i++) {
+			orig_load(el[i], "fill")
+		}
+		var params = get_params();
+		delete params.s;
+		history.replaceState(null, null, parse_params(params));
+	}
+	function search_prompt() {
+		if (!searching) {
+			var term = prompt("Enter a search term (regexp " +
+			    "allowed, eg: ^ext4_)"
+			    + (ignorecase ? ", ignoring case" : "")
+			    + "\nPress Ctrl-i to toggle case sensitivity", "");
+			if (term != null) search(term);
+		} else {
+			reset_search();
+			searching = 0;
+			currentSearchTerm = null;
+			searchbtn.classList.remove("show");
+			searchbtn.firstChild.nodeValue = "Search"
+			matchedtxt.classList.add("hide");
+			matchedtxt.firstChild.nodeValue = ""
+		}
+	}
+	function search(term) {
+		if (term) currentSearchTerm = term;
+		if (currentSearchTerm === null) return;
+
+		var re = new RegExp(currentSearchTerm, ignorecase ? 'i' : '');
+		var el = document.getElementById("frames").children;
+		var matches = new Object();
+		var maxwidth = 0;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var func = g_to_func(e);
+			var rect = find_child(e, "rect");
+			if (func == null || rect == null)
+				continue;
+
+			// Save max width. Only works as we have a root frame
+			var w = parseFloat(rect.attributes.width.value);
+			if (w > maxwidth)
+				maxwidth = w;
+
+			if (func.match(re)) {
+				// highlight
+				var x = parseFloat(rect.attributes.x.value);
+				orig_save(rect, "fill");
+				rect.attributes.fill.value = "rgb(230,0,230)";
+
+				// remember matches
+				if (matches[x] == undefined) {
+					matches[x] = w;
+				} else {
+					if (w > matches[x]) {
+						// overwrite with parent
+						matches[x] = w;
+					}
+				}
+				searching = 1;
+			}
+		}
+		if (!searching)
+			return;
+		var params = get_params();
+		params.s = currentSearchTerm;
+		history.replaceState(null, null, parse_params(params));
+
+		searchbtn.classList.add("show");
+		searchbtn.firstChild.nodeValue = "Reset Search";
+
+		// calculate percent matched, excluding vertical overlap
+		var count = 0;
+		var lastx = -1;
+		var lastw = 0;
+		var keys = Array();
+		for (k in matches) {
+			if (matches.hasOwnProperty(k))
+				keys.push(k);
+		}
+		// sort the matched frames by their x location
+		// ascending, then width descending
+		keys.sort(function(a, b){
+			return a - b;
+		});
+		// Step through frames saving only the biggest bottom-up frames
+		// thanks to the sort order. This relies on the tree property
+		// where children are always smaller than their parents.
+		var fudge = 0.0001;	// JavaScript floating point
+		for (var k in keys) {
+			var x = parseFloat(keys[k]);
+			var w = matches[keys[k]];
+			if (x >= lastx + lastw - fudge) {
+				count += w;
+				lastx = x;
+				lastw = w;
+			}
+		}
+		// display matched percent
+		matchedtxt.classList.remove("hide");
+		var pct = 100 * count / maxwidth;
+		if (pct != 100) pct = pct.toFixed(1)
+		matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+	}
+]]>
+</script>
+<rect x="0.0" y="0" width="1500.0" height="486.0" fill="url(#background)"  />
+<text id="title" x="750.00" y="24" >Panda CenterVox and MVT / lists / 140 calls</text>
+<text id="details" x="10.00" y="469" > </text>
+<text id="unzoom" x="10.00" y="24" class="hide">Reset Zoom</text>
+<text id="search" x="1390.00" y="24" >Search</text>
+<text id="ignorecase" x="1474.00" y="24" >ic</text>
+<text id="matched" x="1390.00" y="469" > </text>
+<g id="frames">
+<g >
+<title>convert_to_double (1 samples, 0.01%)</title><rect x="1203.3" y="405" width="0.2" height="15.0" fill="rgb(241,146,40)" rx="2" ry="2" />
+<text  x="1206.29" y="415.5" ></text>
+</g>
+<g >
+<title>brk (2 samples, 0.02%)</title><rect x="1208.6" y="341" width="0.3" height="15.0" fill="rgb(237,110,35)" rx="2" ry="2" />
+<text  x="1211.56" y="351.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::nb_ndarray_dealloc (3 samples, 0.04%)</title><rect x="757.4" y="373" width="0.5" height="15.0" fill="rgb(238,178,36)" rx="2" ry="2" />
+<text  x="760.39" y="383.5" ></text>
+</g>
+<g >
+<title>PyObject_Vectorcall (1,287 samples, 15.30%)</title><rect x="968.6" y="213" width="226.4" height="15.0" fill="rgb(230,207,28)" rx="2" ry="2" />
+<text  x="971.64" y="223.5" >PyObject_Vectorcall</text>
+</g>
+<g >
+<title>dict_merge (4 samples, 0.05%)</title><rect x="1233.4" y="357" width="0.7" height="15.0" fill="rgb(244,190,43)" rx="2" ry="2" />
+<text  x="1236.37" y="367.5" ></text>
+</g>
+<g >
+<title>PyEval_SaveThread (1 samples, 0.01%)</title><rect x="1235.8" y="389" width="0.2" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="1238.83" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1489.8" y="389" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1492.82" y="399.5" ></text>
+</g>
+<g >
+<title>initialize_locals (4 samples, 0.05%)</title><rect x="1231.1" y="341" width="0.7" height="15.0" fill="rgb(235,161,33)" rx="2" ry="2" />
+<text  x="1234.08" y="351.5" ></text>
+</g>
+<g >
+<title>PyObject_RichCompare (2 samples, 0.02%)</title><rect x="1231.3" y="325" width="0.3" height="15.0" fill="rgb(248,207,47)" rx="2" ry="2" />
+<text  x="1234.26" y="335.5" ></text>
+</g>
+<g >
+<title>NpyIter_GetOperandArray (2 samples, 0.02%)</title><rect x="830.2" y="405" width="0.4" height="15.0" fill="rgb(239,152,37)" rx="2" ry="2" />
+<text  x="833.21" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="858.7" y="389" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="861.70" y="399.5" ></text>
+</g>
+<g >
+<title>npyiter_copy_from_buffers (2 samples, 0.02%)</title><rect x="1279.8" y="405" width="0.4" height="15.0" fill="rgb(238,216,36)" rx="2" ry="2" />
+<text  x="1282.80" y="415.5" ></text>
+</g>
+<g >
+<title>do_mkvalue (1 samples, 0.01%)</title><rect x="838.7" y="357" width="0.1" height="15.0" fill="rgb(245,189,44)" rx="2" ry="2" />
+<text  x="841.65" y="367.5" ></text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_8_mt19937_mt19937_double (360 samples, 4.28%)</title><rect x="1131.0" y="149" width="63.3" height="15.0" fill="rgb(241,141,40)" rx="2" ry="2" />
+<text  x="1133.99" y="159.5" >__pyx_..</text>
+</g>
+<g >
+<title>tupledealloc (2 samples, 0.02%)</title><rect x="1234.1" y="357" width="0.3" height="15.0" fill="rgb(238,133,36)" rx="2" ry="2" />
+<text  x="1237.07" y="367.5" ></text>
+</g>
+<g >
+<title>convertsimple (1 samples, 0.01%)</title><rect x="1197.8" y="357" width="0.2" height="15.0" fill="rgb(240,146,39)" rx="2" ry="2" />
+<text  x="1200.83" y="367.5" ></text>
+</g>
+<g >
+<title>malloc (1 samples, 0.01%)</title><rect x="856.1" y="389" width="0.1" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="859.07" y="399.5" ></text>
+</g>
+<g >
+<title>_PyObject_New (3 samples, 0.04%)</title><rect x="910.6" y="389" width="0.5" height="15.0" fill="rgb(232,171,30)" rx="2" ry="2" />
+<text  x="913.59" y="399.5" ></text>
+</g>
+<g >
+<title>npy_find_descr_for_scalar (1 samples, 0.01%)</title><rect x="1270.1" y="405" width="0.2" height="15.0" fill="rgb(238,216,36)" rx="2" ry="2" />
+<text  x="1273.13" y="415.5" ></text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_7_common_cont (553 samples, 6.57%)</title><rect x="1097.0" y="181" width="97.3" height="15.0" fill="rgb(242,141,41)" rx="2" ry="2" />
+<text  x="1100.05" y="191.5" >__pyx_f_5nu..</text>
+</g>
+<g >
+<title>run_eval_code_obj (209 samples, 2.48%)</title><rect x="15.8" y="261" width="36.8" height="15.0" fill="rgb(231,156,29)" rx="2" ry="2" />
+<text  x="18.80" y="271.5" >run..</text>
+</g>
+<g >
+<title>posix_memalign (1 samples, 0.01%)</title><rect x="51.5" y="101" width="0.2" height="15.0" fill="rgb(244,186,43)" rx="2" ry="2" />
+<text  x="54.51" y="111.5" ></text>
+</g>
+<g >
+<title>rlock_acquire (1 samples, 0.01%)</title><rect x="1065.7" y="101" width="0.2" height="15.0" fill="rgb(242,142,41)" rx="2" ry="2" />
+<text  x="1068.74" y="111.5" ></text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_7_common_double_fill (170 samples, 2.02%)</title><rect x="1065.7" y="149" width="29.9" height="15.0" fill="rgb(224,141,21)" rx="2" ry="2" />
+<text  x="1068.74" y="159.5" >__..</text>
+</g>
+<g >
+<title>PyArray_CanCastArrayTo (1 samples, 0.01%)</title><rect x="831.8" y="405" width="0.2" height="15.0" fill="rgb(244,213,43)" rx="2" ry="2" />
+<text  x="834.79" y="415.5" ></text>
+</g>
+<g >
+<title>PyType_IsSubtype (1 samples, 0.01%)</title><rect x="839.9" y="389" width="0.2" height="15.0" fill="rgb(250,230,49)" rx="2" ry="2" />
+<text  x="842.88" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="213.5" y="213" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.51" y="223.5" ></text>
+</g>
+<g >
+<title>_Py_RunGC (1,500 samples, 17.83%)</title><rect x="493.2" y="213" width="263.8" height="15.0" fill="rgb(235,171,34)" rx="2" ry="2" />
+<text  x="496.19" y="223.5" >_Py_RunGC</text>
+</g>
+<g >
+<title>[[stack]] (2 samples, 0.02%)</title><rect x="858.5" y="405" width="0.4" height="15.0" fill="rgb(236,184,34)" rx="2" ry="2" />
+<text  x="861.53" y="415.5" ></text>
+</g>
+<g >
+<title>array_cumsum (3 samples, 0.04%)</title><rect x="1197.5" y="405" width="0.5" height="15.0" fill="rgb(226,134,23)" rx="2" ry="2" />
+<text  x="1200.48" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (11 samples, 0.13%)</title><rect x="383.6" y="277" width="1.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="386.61" y="287.5" ></text>
+</g>
+<g >
+<title>pyrun_file (1,503 samples, 17.86%)</title><rect x="492.7" y="293" width="264.3" height="15.0" fill="rgb(237,194,35)" rx="2" ry="2" />
+<text  x="495.66" y="303.5" >pyrun_file</text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="1270.8" y="373" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="1273.83" y="383.5" ></text>
+</g>
+<g >
+<title>IsAligned (3 samples, 0.04%)</title><rect x="827.2" y="405" width="0.5" height="15.0" fill="rgb(251,164,51)" rx="2" ry="2" />
+<text  x="830.22" y="415.5" ></text>
+</g>
+<g >
+<title>double_multiply (1 samples, 0.01%)</title><rect x="1235.3" y="405" width="0.2" height="15.0" fill="rgb(240,196,39)" rx="2" ry="2" />
+<text  x="1238.30" y="415.5" ></text>
+</g>
+<g >
+<title>vgetargskeywords (1 samples, 0.01%)</title><rect x="968.8" y="85" width="0.2" height="15.0" fill="rgb(241,129,39)" rx="2" ry="2" />
+<text  x="971.82" y="95.5" ></text>
+</g>
+<g >
+<title>simple_cast_resolve_descriptors (1 samples, 0.01%)</title><rect x="1426.9" y="405" width="0.1" height="15.0" fill="rgb(239,156,38)" rx="2" ry="2" />
+<text  x="1429.85" y="415.5" ></text>
+</g>
+<g >
+<title>allocate_from_new_pool (27 samples, 0.32%)</title><rect x="381.0" y="357" width="4.7" height="15.0" fill="rgb(237,128,36)" rx="2" ry="2" />
+<text  x="383.97" y="367.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (2 samples, 0.02%)</title><rect x="1096.5" y="165" width="0.4" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1099.52" y="175.5" ></text>
+</g>
+<g >
+<title>_Py_Dealloc (1 samples, 0.01%)</title><rect x="1238.8" y="389" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1241.82" y="399.5" ></text>
+</g>
+<g >
+<title>__mmap (1 samples, 0.01%)</title><rect x="213.7" y="309" width="0.2" height="15.0" fill="rgb(240,151,39)" rx="2" ry="2" />
+<text  x="216.69" y="319.5" ></text>
+</g>
+<g >
+<title>PyObject_Malloc (1 samples, 0.01%)</title><rect x="1236.4" y="389" width="0.1" height="15.0" fill="rgb(238,207,36)" rx="2" ry="2" />
+<text  x="1239.36" y="399.5" ></text>
+</g>
+<g >
+<title>_PyRun_AnyFileObject (1,361 samples, 16.18%)</title><rect x="957.4" y="325" width="239.4" height="15.0" fill="rgb(241,171,39)" rx="2" ry="2" />
+<text  x="960.38" y="335.5" >_PyRun_AnyFileObject</text>
+</g>
+<g >
+<title>initialize_locals (1 samples, 0.01%)</title><rect x="1234.6" y="357" width="0.2" height="15.0" fill="rgb(235,161,33)" rx="2" ry="2" />
+<text  x="1237.60" y="367.5" ></text>
+</g>
+<g >
+<title>_PyDict_GetItem_KnownHash (1 samples, 0.01%)</title><rect x="1096.9" y="165" width="0.1" height="15.0" fill="rgb(241,171,40)" rx="2" ry="2" />
+<text  x="1099.87" y="175.5" ></text>
+</g>
+<g >
+<title>PyContextVar_Get@plt (1 samples, 0.01%)</title><rect x="854.0" y="405" width="0.1" height="15.0" fill="rgb(231,207,29)" rx="2" ry="2" />
+<text  x="856.96" y="415.5" ></text>
+</g>
+<g >
+<title>[libm.so.6] (144 samples, 1.71%)</title><rect x="763.7" y="389" width="25.3" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="766.72" y="399.5" >[..</text>
+</g>
+<g >
+<title>list_subscript (3 samples, 0.04%)</title><rect x="1195.7" y="213" width="0.6" height="15.0" fill="rgb(236,113,34)" rx="2" ry="2" />
+<text  x="1198.72" y="223.5" ></text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="911.1" y="389" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="914.12" y="399.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_6mtrand_11RandomState_19random_sample (551 samples, 6.55%)</title><rect x="968.8" y="197" width="96.9" height="15.0" fill="rgb(240,141,39)" rx="2" ry="2" />
+<text  x="971.82" y="207.5" >__pyx_pw_5n..</text>
+</g>
+<g >
+<title>random_standard_uniform_fill (545 samples, 6.48%)</title><rect x="969.9" y="165" width="95.8" height="15.0" fill="rgb(224,146,21)" rx="2" ry="2" />
+<text  x="972.87" y="175.5" >random_stan..</text>
+</g>
+<g >
+<title>time_perf_counter_ns (1 samples, 0.01%)</title><rect x="493.0" y="181" width="0.2" height="15.0" fill="rgb(238,148,36)" rx="2" ry="2" />
+<text  x="496.01" y="191.5" ></text>
+</g>
+<g >
+<title>func_traverse (5 samples, 0.06%)</title><rect x="588.0" y="149" width="0.9" height="15.0" fill="rgb(243,172,42)" rx="2" ry="2" />
+<text  x="591.00" y="159.5" ></text>
+</g>
+<g >
+<title>[unknown] (5 samples, 0.06%)</title><rect x="380.1" y="245" width="0.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="383.09" y="255.5" ></text>
+</g>
+<g >
+<title>_get_bufsize_errmask (1 samples, 0.01%)</title><rect x="956.9" y="405" width="0.1" height="15.0" fill="rgb(236,153,34)" rx="2" ry="2" />
+<text  x="959.86" y="415.5" ></text>
+</g>
+<g >
+<title>__pow_finite@plt (1 samples, 0.01%)</title><rect x="1195.2" y="165" width="0.2" height="15.0" fill="rgb(231,141,29)" rx="2" ry="2" />
+<text  x="1198.20" y="175.5" ></text>
+</g>
+<g >
+<title>_start (209 samples, 2.48%)</title><rect x="15.8" y="405" width="36.8" height="15.0" fill="rgb(239,139,37)" rx="2" ry="2" />
+<text  x="18.80" y="415.5" >_st..</text>
+</g>
+<g >
+<title>dgemm_beta_HASWELL (1 samples, 0.01%)</title><rect x="1209.3" y="405" width="0.1" height="15.0" fill="rgb(227,193,24)" rx="2" ry="2" />
+<text  x="1212.27" y="415.5" ></text>
+</g>
+<g >
+<title>DOUBLE_divide_X86_V3 (17 samples, 0.20%)</title><rect x="789.0" y="405" width="3.0" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="792.05" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="883.3" y="357" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="886.33" y="367.5" ></text>
+</g>
+<g >
+<title>PyObject_GetAttr (1 samples, 0.01%)</title><rect x="1230.0" y="357" width="0.2" height="15.0" fill="rgb(235,207,33)" rx="2" ry="2" />
+<text  x="1233.02" y="367.5" ></text>
+</g>
+<g >
+<title>meth_dealloc (1 samples, 0.01%)</title><rect x="1065.9" y="133" width="0.2" height="15.0" fill="rgb(238,122,36)" rx="2" ry="2" />
+<text  x="1068.91" y="143.5" ></text>
+</g>
+<g >
+<title>PyContextVar_Get (1 samples, 0.01%)</title><rect x="956.9" y="389" width="0.1" height="15.0" fill="rgb(234,207,32)" rx="2" ry="2" />
+<text  x="959.86" y="399.5" ></text>
+</g>
+<g >
+<title>npy_find_array_wrap (1 samples, 0.01%)</title><rect x="1270.0" y="405" width="0.1" height="15.0" fill="rgb(237,216,35)" rx="2" ry="2" />
+<text  x="1272.95" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (159 samples, 1.89%)</title><rect x="174.1" y="357" width="28.0" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="177.11" y="367.5" >[..</text>
+</g>
+<g >
+<title>PySlice_Unpack (2 samples, 0.02%)</title><rect x="1237.4" y="389" width="0.4" height="15.0" fill="rgb(242,194,40)" rx="2" ry="2" />
+<text  x="1240.41" y="399.5" ></text>
+</g>
+<g >
+<title>PyList_New (940 samples, 11.17%)</title><rect x="220.4" y="389" width="165.3" height="15.0" fill="rgb(232,217,30)" rx="2" ry="2" />
+<text  x="223.37" y="399.5" >PyList_New</text>
+</g>
+<g >
+<title>DOUBLE_isfinite (3 samples, 0.04%)</title><rect x="792.0" y="405" width="0.6" height="15.0" fill="rgb(240,152,38)" rx="2" ry="2" />
+<text  x="795.04" y="415.5" ></text>
+</g>
+<g >
+<title>iter_ass_subscript (4 samples, 0.05%)</title><rect x="1238.3" y="405" width="0.7" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="1241.29" y="415.5" ></text>
+</g>
+<g >
+<title>npy_apply_wrap (2 samples, 0.02%)</title><rect x="1269.4" y="405" width="0.4" height="15.0" fill="rgb(237,216,35)" rx="2" ry="2" />
+<text  x="1272.42" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (1 samples, 0.01%)</title><rect x="1238.5" y="389" width="0.1" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="1241.47" y="399.5" ></text>
+</g>
+<g >
+<title>PyArray_ToList (1,781 samples, 21.17%)</title><rect x="72.4" y="405" width="313.3" height="15.0" fill="rgb(232,213,30)" rx="2" ry="2" />
+<text  x="75.44" y="415.5" >PyArray_ToList</text>
+</g>
+<g >
+<title>PyFloat_FromDouble (662 samples, 7.87%)</title><rect x="103.9" y="389" width="116.5" height="15.0" fill="rgb(241,197,40)" rx="2" ry="2" />
+<text  x="106.93" y="399.5" >PyFloat_FromDo..</text>
+</g>
+<g >
+<title>float_pow (1 samples, 0.01%)</title><rect x="1195.2" y="197" width="0.2" height="15.0" fill="rgb(235,158,33)" rx="2" ry="2" />
+<text  x="1198.20" y="207.5" ></text>
+</g>
+<g >
+<title>cfunction_call (1 samples, 0.01%)</title><rect x="969.3" y="165" width="0.2" height="15.0" fill="rgb(230,113,28)" rx="2" ry="2" />
+<text  x="972.34" y="175.5" ></text>
+</g>
+<g >
+<title>_PyNumber_PowerNoMod (1 samples, 0.01%)</title><rect x="1195.2" y="213" width="0.2" height="15.0" fill="rgb(250,171,49)" rx="2" ry="2" />
+<text  x="1198.20" y="223.5" ></text>
+</g>
+<g >
+<title>get_byteswap_loop (1 samples, 0.01%)</title><rect x="1236.9" y="405" width="0.2" height="15.0" fill="rgb(248,170,47)" rx="2" ry="2" />
+<text  x="1239.88" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_Vectorcall (208 samples, 2.47%)</title><rect x="16.0" y="213" width="36.6" height="15.0" fill="rgb(230,207,28)" rx="2" ry="2" />
+<text  x="18.98" y="223.5" >PyO..</text>
+</g>
+<g >
+<title>cfunction_call (1 samples, 0.01%)</title><rect x="968.8" y="149" width="0.2" height="15.0" fill="rgb(230,113,28)" rx="2" ry="2" />
+<text  x="971.82" y="159.5" ></text>
+</g>
+<g >
+<title>[unknown] (10 samples, 0.12%)</title><rect x="200.3" y="245" width="1.8" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="203.32" y="255.5" ></text>
+</g>
+<g >
+<title>PyMem_Malloc (1 samples, 0.01%)</title><rect x="829.3" y="389" width="0.2" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="832.33" y="399.5" ></text>
+</g>
+<g >
+<title>npyiter_buffered_iternext (47 samples, 0.56%)</title><rect x="1271.2" y="405" width="8.3" height="15.0" fill="rgb(230,216,27)" rx="2" ry="2" />
+<text  x="1274.18" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (89 samples, 1.06%)</title><rect x="186.4" y="293" width="15.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="189.43" y="303.5" ></text>
+</g>
+<g >
+<title>run_mod (1,503 samples, 17.86%)</title><rect x="492.7" y="277" width="264.3" height="15.0" fill="rgb(253,156,53)" rx="2" ry="2" />
+<text  x="495.66" y="287.5" >run_mod</text>
+</g>
+<g >
+<title>PyObject_GC_Del (1 samples, 0.01%)</title><rect x="1065.9" y="117" width="0.2" height="15.0" fill="rgb(233,207,31)" rx="2" ry="2" />
+<text  x="1068.91" y="127.5" ></text>
+</g>
+<g >
+<title>vgetargskeywords (2 samples, 0.02%)</title><rect x="1197.7" y="373" width="0.3" height="15.0" fill="rgb(241,129,39)" rx="2" ry="2" />
+<text  x="1200.66" y="383.5" ></text>
+</g>
+<g >
+<title>PyImport_ImportModule (1 samples, 0.01%)</title><rect x="51.7" y="117" width="0.2" height="15.0" fill="rgb(237,226,35)" rx="2" ry="2" />
+<text  x="54.69" y="127.5" ></text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="1427.2" y="405" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="1430.20" y="415.5" ></text>
+</g>
+<g >
+<title>array_dealloc (5 samples, 0.06%)</title><rect x="757.0" y="405" width="0.9" height="15.0" fill="rgb(238,134,36)" rx="2" ry="2" />
+<text  x="760.04" y="415.5" ></text>
+</g>
+<g >
+<title>builtin_getattr (3 samples, 0.04%)</title><rect x="1232.7" y="357" width="0.5" height="15.0" fill="rgb(235,101,33)" rx="2" ry="2" />
+<text  x="1235.66" y="367.5" ></text>
+</g>
+<g >
+<title>cfree (1 samples, 0.01%)</title><rect x="858.9" y="373" width="0.2" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="861.88" y="383.5" ></text>
+</g>
+<g >
+<title>PyArray_AssignFromCache_Recursive (1 samples, 0.01%)</title><rect x="831.4" y="405" width="0.2" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="834.44" y="415.5" ></text>
+</g>
+<g >
+<title>PySet_New (1 samples, 0.01%)</title><rect x="1230.4" y="357" width="0.2" height="15.0" fill="rgb(232,194,30)" rx="2" ry="2" />
+<text  x="1233.38" y="367.5" ></text>
+</g>
+<g >
+<title>_PyHamt_Find.constprop.0 (1 samples, 0.01%)</title><rect x="855.4" y="373" width="0.1" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="858.36" y="383.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="48.7" y="69" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="51.70" y="79.5" ></text>
+</g>
+<g >
+<title>[unknown] (57 samples, 0.68%)</title><rect x="370.9" y="341" width="10.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="373.94" y="351.5" ></text>
+</g>
+<g >
+<title>_PyArg_ParseTupleAndKeywords_SizeT (3 samples, 0.04%)</title><rect x="1197.5" y="389" width="0.5" height="15.0" fill="rgb(244,171,43)" rx="2" ry="2" />
+<text  x="1200.48" y="399.5" ></text>
+</g>
+<g >
+<title>PyEval_SaveThread (1 samples, 0.01%)</title><rect x="858.5" y="389" width="0.2" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="861.53" y="399.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_6mtrand_11RandomState_19random_sample (170 samples, 2.02%)</title><rect x="1065.7" y="165" width="29.9" height="15.0" fill="rgb(240,141,39)" rx="2" ry="2" />
+<text  x="1068.74" y="175.5" >__..</text>
+</g>
+<g >
+<title>PyFloat_FromDouble (1 samples, 0.01%)</title><rect x="1096.2" y="181" width="0.1" height="15.0" fill="rgb(241,197,40)" rx="2" ry="2" />
+<text  x="1099.17" y="191.5" ></text>
+</g>
+<g >
+<title>_convert_from_any.part.0 (1 samples, 0.01%)</title><rect x="956.7" y="405" width="0.2" height="15.0" fill="rgb(233,180,31)" rx="2" ry="2" />
+<text  x="959.68" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="883.3" y="373" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="886.33" y="383.5" ></text>
+</g>
+<g >
+<title>[unknown] (22 samples, 0.26%)</title><rect x="488.6" y="373" width="3.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="491.62" y="383.5" ></text>
+</g>
+<g >
+<title>[unknown] (3 samples, 0.04%)</title><rect x="910.1" y="325" width="0.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="913.07" y="335.5" ></text>
+</g>
+<g >
+<title>pthread_mutex_lock (1 samples, 0.01%)</title><rect x="1427.2" y="389" width="0.2" height="15.0" fill="rgb(240,158,39)" rx="2" ry="2" />
+<text  x="1430.20" y="399.5" ></text>
+</g>
+<g >
+<title>cfree (1 samples, 0.01%)</title><rect x="833.0" y="389" width="0.2" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="836.02" y="399.5" ></text>
+</g>
+<g >
+<title>lock_acquire_parse_args (1 samples, 0.01%)</title><rect x="968.8" y="117" width="0.2" height="15.0" fill="rgb(237,151,35)" rx="2" ry="2" />
+<text  x="971.82" y="127.5" ></text>
+</g>
+<g >
+<title>_aligned_contig_cast_double_to_float (31 samples, 0.37%)</title><rect x="10.4" y="405" width="5.4" height="15.0" fill="rgb(232,144,30)" rx="2" ry="2" />
+<text  x="13.35" y="415.5" ></text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault (38 samples, 0.45%)</title><rect x="957.4" y="229" width="6.7" height="15.0" fill="rgb(228,171,25)" rx="2" ry="2" />
+<text  x="960.38" y="239.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (1 samples, 0.01%)</title><rect x="1196.6" y="197" width="0.2" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="1199.60" y="207.5" ></text>
+</g>
+<g >
+<title>[unknown] (17 samples, 0.20%)</title><rect x="382.6" y="341" width="2.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="385.55" y="351.5" ></text>
+</g>
+<g >
+<title>PyUFunc_DefaultLegacyInnerLoopSelector (3 samples, 0.04%)</title><rect x="857.3" y="405" width="0.5" height="15.0" fill="rgb(241,226,39)" rx="2" ry="2" />
+<text  x="860.30" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_Scalar (2 samples, 0.02%)</title><rect x="850.6" y="405" width="0.4" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="853.61" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="385.5" y="261" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="388.54" y="271.5" ></text>
+</g>
+<g >
+<title>PyUFunc_ValidateCasting (2 samples, 0.02%)</title><rect x="858.0" y="405" width="0.4" height="15.0" fill="rgb(243,226,42)" rx="2" ry="2" />
+<text  x="861.00" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_Free@plt (1 samples, 0.01%)</title><rect x="856.4" y="405" width="0.2" height="15.0" fill="rgb(231,207,29)" rx="2" ry="2" />
+<text  x="859.42" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (3 samples, 0.04%)</title><rect x="910.6" y="357" width="0.5" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="913.59" y="367.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_6mtrand_11RandomState_37uniform (562 samples, 6.68%)</title><rect x="1095.6" y="197" width="98.9" height="15.0" fill="rgb(232,141,30)" rx="2" ry="2" />
+<text  x="1098.64" y="207.5" >__pyx_pw_5n..</text>
+</g>
+<g >
+<title>meth_dealloc (1 samples, 0.01%)</title><rect x="1111.3" y="165" width="0.2" height="15.0" fill="rgb(238,122,36)" rx="2" ry="2" />
+<text  x="1114.29" y="175.5" ></text>
+</g>
+<g >
+<title>array_dealloc (8 samples, 0.10%)</title><rect x="1198.0" y="405" width="1.4" height="15.0" fill="rgb(238,134,36)" rx="2" ry="2" />
+<text  x="1201.01" y="415.5" ></text>
+</g>
+<g >
+<title>_PyStack_UnpackDict_Free (1 samples, 0.01%)</title><rect x="1232.3" y="341" width="0.2" height="15.0" fill="rgb(246,171,46)" rx="2" ry="2" />
+<text  x="1235.31" y="351.5" ></text>
+</g>
+<g >
+<title>array_multiply (4 samples, 0.05%)</title><rect x="1199.6" y="405" width="0.7" height="15.0" fill="rgb(240,134,39)" rx="2" ry="2" />
+<text  x="1202.59" y="415.5" ></text>
+</g>
+<g >
+<title>_PyRun_SimpleFileObject (209 samples, 2.48%)</title><rect x="15.8" y="309" width="36.8" height="15.0" fill="rgb(241,171,39)" rx="2" ry="2" />
+<text  x="18.80" y="319.5" >_Py..</text>
+</g>
+<g >
+<title>DOUBLE_add_X86_V3 (28 samples, 0.33%)</title><rect x="758.3" y="405" width="4.9" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="761.27" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_MapIterCheckIndices (17 samples, 0.20%)</title><rect x="840.6" y="405" width="3.0" height="15.0" fill="rgb(242,213,40)" rx="2" ry="2" />
+<text  x="843.59" y="415.5" ></text>
+</g>
+<g >
+<title>deduce_unreachable (1,281 samples, 15.22%)</title><rect x="531.4" y="165" width="225.3" height="15.0" fill="rgb(241,207,40)" rx="2" ry="2" />
+<text  x="534.36" y="175.5" >deduce_unreachable</text>
+</g>
+<g >
+<title>return_lists (4,011 samples, 47.67%)</title><rect x="52.7" y="421" width="705.6" height="15.0" fill="rgb(234,162,32)" rx="2" ry="2" />
+<text  x="55.74" y="431.5" >return_lists</text>
+</g>
+<g >
+<title>PyFloat_FromDouble@plt (1 samples, 0.01%)</title><rect x="385.7" y="405" width="0.2" height="15.0" fill="rgb(231,197,29)" rx="2" ry="2" />
+<text  x="388.72" y="415.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::ndarray_import (2 samples, 0.02%)</title><rect x="52.0" y="149" width="0.4" height="15.0" fill="rgb(238,178,36)" rx="2" ry="2" />
+<text  x="55.04" y="159.5" ></text>
+</g>
+<g >
+<title>pow (1 samples, 0.01%)</title><rect x="1195.2" y="181" width="0.2" height="15.0" fill="rgb(235,173,33)" rx="2" ry="2" />
+<text  x="1198.20" y="191.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="213.7" y="261" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.69" y="271.5" ></text>
+</g>
+<g >
+<title>PyArray_DescrFromType (2 samples, 0.02%)</title><rect x="833.7" y="405" width="0.4" height="15.0" fill="rgb(250,213,49)" rx="2" ry="2" />
+<text  x="836.73" y="415.5" ></text>
+</g>
+<g >
+<title>dgemm_tn (5 samples, 0.06%)</title><rect x="1224.7" y="405" width="0.9" height="15.0" fill="rgb(240,193,39)" rx="2" ry="2" />
+<text  x="1227.75" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="858.9" y="325" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="861.88" y="335.5" ></text>
+</g>
+<g >
+<title>_Py_Dealloc@plt (1 samples, 0.01%)</title><rect x="911.3" y="405" width="0.2" height="15.0" fill="rgb(231,171,29)" rx="2" ry="2" />
+<text  x="914.30" y="415.5" ></text>
+</g>
+<g >
+<title>cfree (3 samples, 0.04%)</title><rect x="884.7" y="341" width="0.6" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="887.74" y="351.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="848.7" y="373" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="851.68" y="383.5" ></text>
+</g>
+<g >
+<title>promote_and_get_ufuncimpl (5 samples, 0.06%)</title><rect x="1399.8" y="405" width="0.8" height="15.0" fill="rgb(238,184,36)" rx="2" ry="2" />
+<text  x="1402.76" y="415.5" ></text>
+</g>
+<g >
+<title>tupledealloc (3 samples, 0.04%)</title><rect x="1234.8" y="389" width="0.5" height="15.0" fill="rgb(238,133,36)" rx="2" ry="2" />
+<text  x="1237.77" y="399.5" ></text>
+</g>
+<g >
+<title>_Py_module_getattro (1 samples, 0.01%)</title><rect x="1194.7" y="117" width="0.1" height="15.0" fill="rgb(243,171,42)" rx="2" ry="2" />
+<text  x="1197.67" y="127.5" ></text>
+</g>
+<g >
+<title>PyArray_AssignArray (1 samples, 0.01%)</title><rect x="831.3" y="405" width="0.1" height="15.0" fill="rgb(239,213,37)" rx="2" ry="2" />
+<text  x="834.26" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_Malloc (1 samples, 0.01%)</title><rect x="856.6" y="405" width="0.2" height="15.0" fill="rgb(238,207,36)" rx="2" ry="2" />
+<text  x="859.59" y="415.5" ></text>
+</g>
+<g >
+<title>PyUnicode_RichCompare (1 samples, 0.01%)</title><rect x="1231.4" y="309" width="0.2" height="15.0" fill="rgb(248,226,47)" rx="2" ry="2" />
+<text  x="1234.43" y="319.5" ></text>
+</g>
+<g >
+<title>random_standard_uniform_fill (168 samples, 2.00%)</title><rect x="1066.1" y="133" width="29.5" height="15.0" fill="rgb(224,146,21)" rx="2" ry="2" />
+<text  x="1069.09" y="143.5" >ra..</text>
+</g>
+<g >
+<title>_PyObject_New (1 samples, 0.01%)</title><rect x="840.4" y="389" width="0.2" height="15.0" fill="rgb(232,171,30)" rx="2" ry="2" />
+<text  x="843.41" y="399.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (1 samples, 0.01%)</title><rect x="52.2" y="101" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="55.22" y="111.5" ></text>
+</g>
+<g >
+<title>PyDataMem_UserNEW (2 samples, 0.02%)</title><rect x="855.7" y="405" width="0.4" height="15.0" fill="rgb(235,204,33)" rx="2" ry="2" />
+<text  x="858.71" y="415.5" ></text>
+</g>
+<g >
+<title>meth_dealloc (1 samples, 0.01%)</title><rect x="969.5" y="165" width="0.2" height="15.0" fill="rgb(238,122,36)" rx="2" ry="2" />
+<text  x="972.52" y="175.5" ></text>
+</g>
+<g >
+<title>PyArray_PyIntAsIntp (2 samples, 0.02%)</title><rect x="849.4" y="405" width="0.3" height="15.0" fill="rgb(243,213,42)" rx="2" ry="2" />
+<text  x="852.38" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (104 samples, 1.24%)</title><rect x="183.8" y="309" width="18.3" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="186.79" y="319.5" ></text>
+</g>
+<g >
+<title>get_implementing_args_and_methods (1 samples, 0.01%)</title><rect x="1237.1" y="405" width="0.1" height="15.0" fill="rgb(243,170,41)" rx="2" ry="2" />
+<text  x="1240.06" y="415.5" ></text>
+</g>
+<g >
+<title>mapiter_get (54 samples, 0.64%)</title><rect x="1239.3" y="405" width="9.5" height="15.0" fill="rgb(237,99,35)" rx="2" ry="2" />
+<text  x="1242.35" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_DiscoverDTypeAndShape (2 samples, 0.02%)</title><rect x="834.1" y="405" width="0.3" height="15.0" fill="rgb(250,213,49)" rx="2" ry="2" />
+<text  x="837.08" y="415.5" ></text>
+</g>
+<g >
+<title>DOUBLE_copyswap (1 samples, 0.01%)</title><rect x="763.2" y="405" width="0.2" height="15.0" fill="rgb(233,152,31)" rx="2" ry="2" />
+<text  x="766.19" y="415.5" ></text>
+</g>
+<g >
+<title>get_view_from_index (3 samples, 0.04%)</title><rect x="1237.2" y="405" width="0.6" height="15.0" fill="rgb(250,170,49)" rx="2" ry="2" />
+<text  x="1240.24" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_CallFunctionObjArgs (1 samples, 0.01%)</title><rect x="1201.7" y="389" width="0.2" height="15.0" fill="rgb(237,207,35)" rx="2" ry="2" />
+<text  x="1204.70" y="399.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (1 samples, 0.01%)</title><rect x="965.3" y="197" width="0.2" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="968.30" y="207.5" ></text>
+</g>
+<g >
+<title>_PyMem_ArenaAlloc (1 samples, 0.01%)</title><rect x="385.5" y="325" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="388.54" y="335.5" ></text>
+</g>
+<g >
+<title>PyCapsule_GetContext (2 samples, 0.02%)</title><rect x="757.6" y="309" width="0.3" height="15.0" fill="rgb(230,207,27)" rx="2" ry="2" />
+<text  x="760.56" y="319.5" ></text>
+</g>
+<g >
+<title>Py_RunMain (1,503 samples, 17.86%)</title><rect x="492.7" y="341" width="264.3" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="495.66" y="351.5" >Py_RunMain</text>
+</g>
+<g >
+<title>PyObject_Free (1 samples, 0.01%)</title><rect x="1096.3" y="181" width="0.2" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="1099.34" y="191.5" ></text>
+</g>
+<g >
+<title>prepare_index_noarray (618 samples, 7.34%)</title><rect x="1290.5" y="405" width="108.7" height="15.0" fill="rgb(239,177,37)" rx="2" ry="2" />
+<text  x="1293.53" y="415.5" >prepare_index..</text>
+</g>
+<g >
+<title>[libc.so.6] (113 samples, 1.34%)</title><rect x="864.5" y="405" width="19.9" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="867.51" y="415.5" ></text>
+</g>
+<g >
+<title>mapiter_set (116 samples, 1.38%)</title><rect x="1248.8" y="405" width="20.4" height="15.0" fill="rgb(237,99,35)" rx="2" ry="2" />
+<text  x="1251.84" y="415.5" ></text>
+</g>
+<g >
+<title>[python3.12] (1 samples, 0.01%)</title><rect x="884.6" y="405" width="0.1" height="15.0" fill="rgb(242,208,41)" rx="2" ry="2" />
+<text  x="887.56" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1399.1" y="325" width="0.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1402.06" y="335.5" ></text>
+</g>
+<g >
+<title>_Py_module_getattro (1 samples, 0.01%)</title><rect x="1110.8" y="165" width="0.1" height="15.0" fill="rgb(243,171,42)" rx="2" ry="2" />
+<text  x="1113.77" y="175.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (1 samples, 0.01%)</title><rect x="1110.8" y="133" width="0.1" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="1113.77" y="143.5" ></text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="1419.1" y="373" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="1422.11" y="383.5" ></text>
+</g>
+<g >
+<title>__Pyx_PyObject_GetAttrStr (1 samples, 0.01%)</title><rect x="1110.9" y="165" width="0.2" height="15.0" fill="rgb(233,128,31)" rx="2" ry="2" />
+<text  x="1113.94" y="175.5" ></text>
+</g>
+<g >
+<title>PySequence_Check (2 samples, 0.02%)</title><rect x="839.5" y="389" width="0.4" height="15.0" fill="rgb(239,194,37)" rx="2" ry="2" />
+<text  x="842.53" y="399.5" ></text>
+</g>
+<g >
+<title>DOUBLE_setitem (2 samples, 0.02%)</title><rect x="798.7" y="405" width="0.4" height="15.0" fill="rgb(231,152,29)" rx="2" ry="2" />
+<text  x="801.72" y="415.5" ></text>
+</g>
+<g >
+<title>run_mod (1,361 samples, 16.18%)</title><rect x="957.4" y="277" width="239.4" height="15.0" fill="rgb(253,156,53)" rx="2" ry="2" />
+<text  x="960.38" y="287.5" >run_mod</text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (1 samples, 0.01%)</title><rect x="1233.0" y="341" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1236.01" y="351.5" ></text>
+</g>
+<g >
+<title>_aligned_contig_to_strided_size8 (28 samples, 0.33%)</title><rect x="911.5" y="405" width="4.9" height="15.0" fill="rgb(240,144,39)" rx="2" ry="2" />
+<text  x="914.47" y="415.5" ></text>
+</g>
+<g >
+<title>[mtrand.cpython-312-x86_64-linux-gnu.so] (1 samples, 0.01%)</title><rect x="884.4" y="405" width="0.2" height="15.0" fill="rgb(243,145,42)" rx="2" ry="2" />
+<text  x="887.39" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (15 samples, 0.18%)</title><rect x="382.9" y="309" width="2.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="385.90" y="319.5" ></text>
+</g>
+<g >
+<title>mt19937_gen (17 samples, 0.20%)</title><rect x="1092.6" y="101" width="3.0" height="15.0" fill="rgb(247,124,47)" rx="2" ry="2" />
+<text  x="1095.65" y="111.5" ></text>
+</g>
+<g >
+<title>_PyRun_SimpleFileObject (1,503 samples, 17.86%)</title><rect x="492.7" y="309" width="264.3" height="15.0" fill="rgb(241,171,39)" rx="2" ry="2" />
+<text  x="495.66" y="319.5" >_PyRun_SimpleFileObject</text>
+</g>
+<g >
+<title>[libc.so.6] (209 samples, 2.48%)</title><rect x="15.8" y="373" width="36.8" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="18.80" y="383.5" >[li..</text>
+</g>
+<g >
+<title>PyTuple_New (1 samples, 0.01%)</title><rect x="1430.4" y="389" width="0.1" height="15.0" fill="rgb(232,230,30)" rx="2" ry="2" />
+<text  x="1433.37" y="399.5" ></text>
+</g>
+<g >
+<title>PyArray_FromAny (1 samples, 0.01%)</title><rect x="836.5" y="405" width="0.2" height="15.0" fill="rgb(249,213,49)" rx="2" ry="2" />
+<text  x="839.54" y="415.5" ></text>
+</g>
+<g >
+<title>PyEval_RestoreThread (1 samples, 0.01%)</title><rect x="1268.9" y="389" width="0.2" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="1271.90" y="399.5" ></text>
+</g>
+<g >
+<title>run_eval_code_obj (1,503 samples, 17.86%)</title><rect x="492.7" y="261" width="264.3" height="15.0" fill="rgb(231,156,29)" rx="2" ry="2" />
+<text  x="495.66" y="271.5" >run_eval_code_obj</text>
+</g>
+<g >
+<title>array_subscript (4 samples, 0.05%)</title><rect x="1201.0" y="405" width="0.7" height="15.0" fill="rgb(236,134,34)" rx="2" ry="2" />
+<text  x="1204.00" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (2 samples, 0.02%)</title><rect x="1208.6" y="325" width="0.3" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1211.56" y="335.5" ></text>
+</g>
+<g >
+<title>build (18 samples, 0.21%)</title><rect x="48.5" y="149" width="3.2" height="15.0" fill="rgb(238,101,37)" rx="2" ry="2" />
+<text  x="51.52" y="159.5" ></text>
+</g>
+<g >
+<title>NpyIter_AdvancedNew (7 samples, 0.08%)</title><rect x="827.9" y="405" width="1.3" height="15.0" fill="rgb(232,152,30)" rx="2" ry="2" />
+<text  x="830.92" y="415.5" ></text>
+</g>
+<g >
+<title>array_true_divide (1 samples, 0.01%)</title><rect x="1201.7" y="405" width="0.2" height="15.0" fill="rgb(245,134,44)" rx="2" ry="2" />
+<text  x="1204.70" y="415.5" ></text>
+</g>
+<g >
+<title>DOUBLE_cos_X86_V3 (146 samples, 1.74%)</title><rect x="763.4" y="405" width="25.6" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="766.37" y="415.5" >D..</text>
+</g>
+<g >
+<title>[unknown] (37 samples, 0.44%)</title><rect x="303.4" y="357" width="6.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="306.40" y="367.5" ></text>
+</g>
+<g >
+<title>visit_reachable (340 samples, 4.04%)</title><rect x="696.4" y="133" width="59.8" height="15.0" fill="rgb(241,113,40)" rx="2" ry="2" />
+<text  x="699.35" y="143.5" >visit_..</text>
+</g>
+<g >
+<title>array_array (1 samples, 0.01%)</title><rect x="52.6" y="405" width="0.1" height="15.0" fill="rgb(239,134,37)" rx="2" ry="2" />
+<text  x="55.57" y="415.5" ></text>
+</g>
+<g >
+<title>try_binary_elide (2 samples, 0.02%)</title><rect x="1427.4" y="405" width="0.3" height="15.0" fill="rgb(245,158,44)" rx="2" ry="2" />
+<text  x="1430.38" y="415.5" ></text>
+</g>
+<g >
+<title>Py_BytesMain (1,361 samples, 16.18%)</title><rect x="957.4" y="357" width="239.4" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="960.38" y="367.5" >Py_BytesMain</text>
+</g>
+<g >
+<title>[unknown] (47 samples, 0.56%)</title><rect x="372.7" y="309" width="8.3" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="375.70" y="319.5" ></text>
+</g>
+<g >
+<title>object_vacall (1 samples, 0.01%)</title><rect x="1201.7" y="373" width="0.2" height="15.0" fill="rgb(230,139,28)" rx="2" ry="2" />
+<text  x="1204.70" y="383.5" ></text>
+</g>
+<g >
+<title>method_get (1 samples, 0.01%)</title><rect x="1233.0" y="325" width="0.2" height="15.0" fill="rgb(237,122,35)" rx="2" ry="2" />
+<text  x="1236.01" y="335.5" ></text>
+</g>
+<g >
+<title>_PyMem_ArenaAlloc (1 samples, 0.01%)</title><rect x="213.7" y="325" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="216.69" y="335.5" ></text>
+</g>
+<g >
+<title>[unknown] (129 samples, 1.53%)</title><rect x="179.4" y="341" width="22.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="182.39" y="351.5" >[..</text>
+</g>
+<g >
+<title>PyArray_FromArray (2 samples, 0.02%)</title><rect x="837.6" y="405" width="0.3" height="15.0" fill="rgb(239,213,37)" rx="2" ry="2" />
+<text  x="840.60" y="415.5" ></text>
+</g>
+<g >
+<title>pthread_self (1 samples, 0.01%)</title><rect x="1400.8" y="405" width="0.2" height="15.0" fill="rgb(238,158,36)" rx="2" ry="2" />
+<text  x="1403.82" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="883.3" y="341" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="886.33" y="351.5" ></text>
+</g>
+<g >
+<title>npyiter_allocate_buffers (1 samples, 0.01%)</title><rect x="1270.8" y="405" width="0.2" height="15.0" fill="rgb(238,216,36)" rx="2" ry="2" />
+<text  x="1273.83" y="415.5" ></text>
+</g>
+<g >
+<title>PyArrayIdentityHash_GetItem (4 samples, 0.05%)</title><rect x="830.6" y="405" width="0.7" height="15.0" fill="rgb(231,213,29)" rx="2" ry="2" />
+<text  x="833.56" y="415.5" ></text>
+</g>
+<g >
+<title>allocate_from_new_pool (67 samples, 0.80%)</title><rect x="202.1" y="357" width="11.8" height="15.0" fill="rgb(237,128,36)" rx="2" ry="2" />
+<text  x="205.08" y="367.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="531.2" y="165" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="534.18" y="175.5" ></text>
+</g>
+<g >
+<title>lock_acquire_parse_args (1 samples, 0.01%)</title><rect x="1065.7" y="85" width="0.2" height="15.0" fill="rgb(237,151,35)" rx="2" ry="2" />
+<text  x="1068.74" y="95.5" ></text>
+</g>
+<g >
+<title>sampling (4,160 samples, 49.44%)</title><rect x="758.3" y="421" width="731.7" height="15.0" fill="rgb(243,141,42)" rx="2" ry="2" />
+<text  x="761.27" y="431.5" >sampling</text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="1203.1" y="373" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="1206.11" y="383.5" ></text>
+</g>
+<g >
+<title>npyiter_check_global_flags.constprop.0 (1 samples, 0.01%)</title><rect x="1279.6" y="405" width="0.2" height="15.0" fill="rgb(236,216,34)" rx="2" ry="2" />
+<text  x="1282.63" y="415.5" ></text>
+</g>
+<g >
+<title>PyCapsule_SetName (1 samples, 0.01%)</title><rect x="52.0" y="133" width="0.2" height="15.0" fill="rgb(241,207,40)" rx="2" ry="2" />
+<text  x="55.04" y="143.5" ></text>
+</g>
+<g >
+<title>_PyEvalFramePushAndInit (4 samples, 0.05%)</title><rect x="1231.1" y="357" width="0.7" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="1234.08" y="367.5" ></text>
+</g>
+<g >
+<title>__mmap (1 samples, 0.01%)</title><rect x="385.5" y="309" width="0.2" height="15.0" fill="rgb(240,151,39)" rx="2" ry="2" />
+<text  x="388.54" y="319.5" ></text>
+</g>
+<g >
+<title>tupledealloc (3 samples, 0.04%)</title><rect x="1196.3" y="213" width="0.5" height="15.0" fill="rgb(238,133,36)" rx="2" ry="2" />
+<text  x="1199.25" y="223.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_6mtrand_11RandomState_21random (170 samples, 2.02%)</title><rect x="1065.7" y="197" width="29.9" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="1068.74" y="207.5" >__..</text>
+</g>
+<g >
+<title>PyArray_PrepareOneRawArrayIter (1 samples, 0.01%)</title><rect x="848.7" y="405" width="0.2" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="851.68" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_DiscoverDTypeAndShape_Recursive (1 samples, 0.01%)</title><rect x="10.2" y="405" width="0.2" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="13.18" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (9 samples, 0.11%)</title><rect x="379.4" y="261" width="1.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="382.38" y="271.5" ></text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault (1,322 samples, 15.71%)</title><rect x="964.2" y="229" width="232.6" height="15.0" fill="rgb(228,171,25)" rx="2" ry="2" />
+<text  x="967.24" y="239.5" >_PyEval_EvalFrameDefault</text>
+</g>
+<g >
+<title>execute_ufunc_loop (2 samples, 0.02%)</title><rect x="1235.7" y="405" width="0.3" height="15.0" fill="rgb(248,155,47)" rx="2" ry="2" />
+<text  x="1238.65" y="415.5" ></text>
+</g>
+<g >
+<title>siphash13 (1 samples, 0.01%)</title><rect x="1197.7" y="325" width="0.1" height="15.0" fill="rgb(242,146,40)" rx="2" ry="2" />
+<text  x="1200.66" y="335.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (3 samples, 0.04%)</title><rect x="967.9" y="165" width="0.6" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="970.94" y="175.5" ></text>
+</g>
+<g >
+<title>PyArray_GetPriority (1 samples, 0.01%)</title><rect x="839.4" y="405" width="0.1" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="842.36" y="415.5" ></text>
+</g>
+<g >
+<title>rlock_acquire (1 samples, 0.01%)</title><rect x="968.8" y="133" width="0.2" height="15.0" fill="rgb(242,142,41)" rx="2" ry="2" />
+<text  x="971.82" y="143.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (1 samples, 0.01%)</title><rect x="969.2" y="133" width="0.1" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="972.17" y="143.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (1 samples, 0.01%)</title><rect x="1194.7" y="101" width="0.1" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1197.67" y="111.5" ></text>
+</g>
+<g >
+<title>default_malloc (19 samples, 0.23%)</title><rect x="1205.6" y="405" width="3.3" height="15.0" fill="rgb(238,200,36)" rx="2" ry="2" />
+<text  x="1208.57" y="415.5" ></text>
+</g>
+<g >
+<title>array_array (2 samples, 0.02%)</title><rect x="1197.0" y="405" width="0.3" height="15.0" fill="rgb(239,134,37)" rx="2" ry="2" />
+<text  x="1199.96" y="415.5" ></text>
+</g>
+<g >
+<title>__Pyx__GetModuleGlobalName (1 samples, 0.01%)</title><rect x="1096.9" y="181" width="0.1" height="15.0" fill="rgb(241,128,40)" rx="2" ry="2" />
+<text  x="1099.87" y="191.5" ></text>
+</g>
+<g >
+<title>PyArray_PromoteTypes (2 samples, 0.02%)</title><rect x="849.0" y="405" width="0.4" height="15.0" fill="rgb(241,213,39)" rx="2" ry="2" />
+<text  x="852.03" y="415.5" ></text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="1268.9" y="373" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="1271.90" y="383.5" ></text>
+</g>
+<g >
+<title>PyMem_RawFree (1 samples, 0.01%)</title><rect x="1198.7" y="389" width="0.2" height="15.0" fill="rgb(246,213,46)" rx="2" ry="2" />
+<text  x="1201.71" y="399.5" ></text>
+</g>
+<g >
+<title>cfree (3 samples, 0.04%)</title><rect x="1198.9" y="389" width="0.5" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="1201.89" y="399.5" ></text>
+</g>
+<g >
+<title>PyDataMem_UserFREE (1 samples, 0.01%)</title><rect x="855.5" y="405" width="0.2" height="15.0" fill="rgb(229,204,26)" rx="2" ry="2" />
+<text  x="858.54" y="415.5" ></text>
+</g>
+<g >
+<title>PyImport_Import (1 samples, 0.01%)</title><rect x="51.7" y="101" width="0.2" height="15.0" fill="rgb(238,226,36)" rx="2" ry="2" />
+<text  x="54.69" y="111.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (1 samples, 0.01%)</title><rect x="1231.6" y="309" width="0.2" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="1234.61" y="319.5" ></text>
+</g>
+<g >
+<title>Py_BytesMain (209 samples, 2.48%)</title><rect x="15.8" y="357" width="36.8" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="18.80" y="367.5" >Py_..</text>
+</g>
+<g >
+<title>[unknown] (21 samples, 0.25%)</title><rect x="198.4" y="261" width="3.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="201.39" y="271.5" ></text>
+</g>
+<g >
+<title>IsUintAligned (1 samples, 0.01%)</title><rect x="827.7" y="405" width="0.2" height="15.0" fill="rgb(251,177,51)" rx="2" ry="2" />
+<text  x="830.75" y="415.5" ></text>
+</g>
+<g >
+<title>DOUBLE_sin_X86_V3 (147 samples, 1.75%)</title><rect x="799.1" y="405" width="25.8" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="802.08" y="415.5" >D..</text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="883.3" y="389" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="886.33" y="399.5" ></text>
+</g>
+<g >
+<title>PyEval_EvalCode (209 samples, 2.48%)</title><rect x="15.8" y="245" width="36.8" height="15.0" fill="rgb(250,201,49)" rx="2" ry="2" />
+<text  x="18.80" y="255.5" >PyE..</text>
+</g>
+<g >
+<title>_PyType_AllocNoTrack (1 samples, 0.01%)</title><rect x="1230.4" y="341" width="0.2" height="15.0" fill="rgb(242,171,40)" rx="2" ry="2" />
+<text  x="1233.38" y="351.5" ></text>
+</g>
+<g >
+<title>PyArray_DTypeOrDescrConverterOptional (1 samples, 0.01%)</title><rect x="10.0" y="405" width="0.2" height="15.0" fill="rgb(229,213,27)" rx="2" ry="2" />
+<text  x="13.00" y="415.5" ></text>
+</g>
+<g >
+<title>cfunction_vectorcall_NOARGS (1 samples, 0.01%)</title><rect x="493.0" y="197" width="0.2" height="15.0" fill="rgb(237,113,35)" rx="2" ry="2" />
+<text  x="496.01" y="207.5" ></text>
+</g>
+<g >
+<title>array_item_asarray (1 samples, 0.01%)</title><rect x="1199.4" y="405" width="0.2" height="15.0" fill="rgb(239,134,37)" rx="2" ry="2" />
+<text  x="1202.42" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="48.7" y="101" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="51.70" y="111.5" ></text>
+</g>
+<g >
+<title>PyObject_Init (1 samples, 0.01%)</title><rect x="1236.2" y="389" width="0.2" height="15.0" fill="rgb(236,207,34)" rx="2" ry="2" />
+<text  x="1239.18" y="399.5" ></text>
+</g>
+<g >
+<title>PyDict_GetItemWithError (1 samples, 0.01%)</title><rect x="838.8" y="389" width="0.2" height="15.0" fill="rgb(242,204,41)" rx="2" ry="2" />
+<text  x="841.83" y="399.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (1 samples, 0.01%)</title><rect x="1195.0" y="181" width="0.2" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="1198.02" y="191.5" ></text>
+</g>
+<g >
+<title>[unknown] (60 samples, 0.71%)</title><rect x="370.4" y="357" width="10.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="373.41" y="367.5" ></text>
+</g>
+<g >
+<title>[unknown] (11 samples, 0.13%)</title><rect x="383.6" y="293" width="1.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="386.61" y="303.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="51.5" y="37" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="54.51" y="47.5" ></text>
+</g>
+<g >
+<title>dictiter_new (1 samples, 0.01%)</title><rect x="1230.2" y="341" width="0.2" height="15.0" fill="rgb(235,190,33)" rx="2" ry="2" />
+<text  x="1233.20" y="351.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (1 samples, 0.01%)</title><rect x="1194.5" y="181" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1197.49" y="191.5" ></text>
+</g>
+<g >
+<title>openblas_cancel_begin (1 samples, 0.01%)</title><rect x="1290.4" y="405" width="0.1" height="15.0" fill="rgb(243,195,42)" rx="2" ry="2" />
+<text  x="1293.36" y="415.5" ></text>
+</g>
+<g >
+<title>PyEval_SaveThread (1 samples, 0.01%)</title><rect x="1269.1" y="389" width="0.1" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="1272.07" y="399.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (583 samples, 6.93%)</title><rect x="386.1" y="405" width="102.5" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="389.07" y="415.5" >[libc.so.6]</text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault (1,503 samples, 17.86%)</title><rect x="492.7" y="229" width="264.3" height="15.0" fill="rgb(228,171,25)" rx="2" ry="2" />
+<text  x="495.66" y="239.5" >_PyEval_EvalFrameDefault</text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="756.0" y="117" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="758.98" y="127.5" ></text>
+</g>
+<g >
+<title>PyArray_IterNew (3 samples, 0.04%)</title><rect x="840.1" y="405" width="0.5" height="15.0" fill="rgb(232,213,30)" rx="2" ry="2" />
+<text  x="843.06" y="415.5" ></text>
+</g>
+<g >
+<title>visit_reachable (2 samples, 0.02%)</title><rect x="588.5" y="133" width="0.4" height="15.0" fill="rgb(241,113,40)" rx="2" ry="2" />
+<text  x="591.53" y="143.5" ></text>
+</g>
+<g >
+<title>float_dealloc (1 samples, 0.01%)</title><rect x="1194.3" y="181" width="0.2" height="15.0" fill="rgb(238,158,36)" rx="2" ry="2" />
+<text  x="1197.32" y="191.5" ></text>
+</g>
+<g >
+<title>PyTraceMalloc_Untrack (1 samples, 0.01%)</title><rect x="855.5" y="389" width="0.2" height="15.0" fill="rgb(242,230,40)" rx="2" ry="2" />
+<text  x="858.54" y="399.5" ></text>
+</g>
+<g >
+<title>_aligned_strided_to_contig_size8_srcstride0 (8 samples, 0.10%)</title><rect x="934.9" y="405" width="1.4" height="15.0" fill="rgb(236,144,34)" rx="2" ry="2" />
+<text  x="937.87" y="415.5" ></text>
+</g>
+<g >
+<title>_start (1,361 samples, 16.18%)</title><rect x="957.4" y="405" width="239.4" height="15.0" fill="rgb(239,139,37)" rx="2" ry="2" />
+<text  x="960.38" y="415.5" >_start</text>
+</g>
+<g >
+<title>[unknown] (38 samples, 0.45%)</title><rect x="374.3" y="293" width="6.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="377.28" y="303.5" ></text>
+</g>
+<g >
+<title>insertdict (1 samples, 0.01%)</title><rect x="1231.6" y="325" width="0.2" height="15.0" fill="rgb(238,167,36)" rx="2" ry="2" />
+<text  x="1234.61" y="335.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_8_mt19937_7MT19937_3_legacy_seeding (1 samples, 0.01%)</title><rect x="1194.7" y="149" width="0.1" height="15.0" fill="rgb(243,141,42)" rx="2" ry="2" />
+<text  x="1197.67" y="159.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="858.4" y="357" width="0.1" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="861.35" y="367.5" ></text>
+</g>
+<g >
+<title>PyUnicode_AsUTF8AndSize (1 samples, 0.01%)</title><rect x="847.8" y="389" width="0.2" height="15.0" fill="rgb(245,226,44)" rx="2" ry="2" />
+<text  x="850.80" y="399.5" ></text>
+</g>
+<g >
+<title>PyObject_Malloc (37 samples, 0.44%)</title><rect x="303.4" y="373" width="6.5" height="15.0" fill="rgb(238,207,36)" rx="2" ry="2" />
+<text  x="306.40" y="383.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (10 samples, 0.12%)</title><rect x="1207.2" y="373" width="1.7" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="1210.16" y="383.5" ></text>
+</g>
+<g >
+<title>pthread_cond_signal (1 samples, 0.01%)</title><rect x="858.5" y="373" width="0.2" height="15.0" fill="rgb(229,158,27)" rx="2" ry="2" />
+<text  x="861.53" y="383.5" ></text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault (41 samples, 0.49%)</title><rect x="1227.2" y="373" width="7.2" height="15.0" fill="rgb(228,171,25)" rx="2" ry="2" />
+<text  x="1230.21" y="383.5" ></text>
+</g>
+<g >
+<title>npyiter_iternext_sizeone (19 samples, 0.23%)</title><rect x="1286.8" y="405" width="3.4" height="15.0" fill="rgb(251,216,50)" rx="2" ry="2" />
+<text  x="1289.84" y="415.5" ></text>
+</g>
+<g >
+<title>hamt_find (1 samples, 0.01%)</title><rect x="855.4" y="357" width="0.1" height="15.0" fill="rgb(248,149,48)" rx="2" ry="2" />
+<text  x="858.36" y="367.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1,361 samples, 16.18%)</title><rect x="957.4" y="373" width="239.4" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="960.38" y="383.5" >[libc.so.6]</text>
+</g>
+<g >
+<title>PyType_IsSubtype (1 samples, 0.01%)</title><rect x="831.6" y="389" width="0.2" height="15.0" fill="rgb(250,230,49)" rx="2" ry="2" />
+<text  x="834.62" y="399.5" ></text>
+</g>
+<g >
+<title>PyObject_GC_Del (1 samples, 0.01%)</title><rect x="966.0" y="213" width="0.2" height="15.0" fill="rgb(233,207,31)" rx="2" ry="2" />
+<text  x="969.00" y="223.5" ></text>
+</g>
+<g >
+<title>PyObject_CallMethod (1 samples, 0.01%)</title><rect x="52.2" y="133" width="0.2" height="15.0" fill="rgb(248,207,47)" rx="2" ry="2" />
+<text  x="55.22" y="143.5" ></text>
+</g>
+<g >
+<title>run_eval_code_obj (1,361 samples, 16.18%)</title><rect x="957.4" y="261" width="239.4" height="15.0" fill="rgb(231,156,29)" rx="2" ry="2" />
+<text  x="960.38" y="271.5" >run_eval_code_obj</text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="213.7" y="245" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.69" y="255.5" ></text>
+</g>
+<g >
+<title>all (8,414 samples, 100%)</title><rect x="10.0" y="437" width="1480.0" height="15.0" fill="rgb(255,230,55)" rx="2" ry="2" />
+<text  x="13.00" y="447.5" ></text>
+</g>
+<g >
+<title>PyDict_GetItemWithError (1 samples, 0.01%)</title><rect x="836.2" y="389" width="0.2" height="15.0" fill="rgb(242,204,41)" rx="2" ry="2" />
+<text  x="839.19" y="399.5" ></text>
+</g>
+<g >
+<title>scipy_cblas_ddot64_ (2 samples, 0.02%)</title><rect x="1420.3" y="405" width="0.4" height="15.0" fill="rgb(233,161,31)" rx="2" ry="2" />
+<text  x="1423.34" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_SetBaseObject (1 samples, 0.01%)</title><rect x="851.1" y="405" width="0.2" height="15.0" fill="rgb(241,213,39)" rx="2" ry="2" />
+<text  x="854.14" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (51 samples, 0.61%)</title><rect x="204.7" y="325" width="9.0" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="207.72" y="335.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="380.8" y="229" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="383.79" y="239.5" ></text>
+</g>
+<g >
+<title>ufunc_generic_fastcall (16 samples, 0.19%)</title><rect x="1427.9" y="405" width="2.8" height="15.0" fill="rgb(230,129,28)" rx="2" ry="2" />
+<text  x="1430.91" y="415.5" ></text>
+</g>
+<g >
+<title>_PyObject_Init (1 samples, 0.01%)</title><rect x="1236.2" y="373" width="0.2" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="1239.18" y="383.5" ></text>
+</g>
+<g >
+<title>dict_dealloc (1 samples, 0.01%)</title><rect x="1233.2" y="357" width="0.2" height="15.0" fill="rgb(238,190,36)" rx="2" ry="2" />
+<text  x="1236.19" y="367.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (10 samples, 0.12%)</title><rect x="966.9" y="181" width="1.7" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="969.88" y="191.5" ></text>
+</g>
+<g >
+<title>cblas_matrixproduct (6 samples, 0.07%)</title><rect x="1202.2" y="405" width="1.1" height="15.0" fill="rgb(238,107,36)" rx="2" ry="2" />
+<text  x="1205.23" y="415.5" ></text>
+</g>
+<g >
+<title>object_vacall (2 samples, 0.02%)</title><rect x="1199.9" y="373" width="0.4" height="15.0" fill="rgb(230,139,28)" rx="2" ry="2" />
+<text  x="1202.95" y="383.5" ></text>
+</g>
+<g >
+<title>PyEval_RestoreThread (2 samples, 0.02%)</title><rect x="1418.9" y="389" width="0.4" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="1421.94" y="399.5" ></text>
+</g>
+<g >
+<title>_PyType_AllocNoTrack (4 samples, 0.05%)</title><rect x="847.1" y="373" width="0.7" height="15.0" fill="rgb(242,171,40)" rx="2" ry="2" />
+<text  x="850.10" y="383.5" ></text>
+</g>
+<g >
+<title>array_tolist (2 samples, 0.02%)</title><rect x="757.9" y="405" width="0.4" height="15.0" fill="rgb(232,134,30)" rx="2" ry="2" />
+<text  x="760.92" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="48.7" y="85" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="51.70" y="95.5" ></text>
+</g>
+<g >
+<title>list_slice (2 samples, 0.02%)</title><rect x="1195.9" y="197" width="0.4" height="15.0" fill="rgb(246,113,46)" rx="2" ry="2" />
+<text  x="1198.90" y="207.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="385.9" y="373" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="388.89" y="383.5" ></text>
+</g>
+<g >
+<title>memory_traverse (1 samples, 0.01%)</title><rect x="756.2" y="149" width="0.1" height="15.0" fill="rgb(243,144,42)" rx="2" ry="2" />
+<text  x="759.16" y="159.5" ></text>
+</g>
+<g >
+<title>[unknown] (29 samples, 0.34%)</title><rect x="208.6" y="277" width="5.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="211.59" y="287.5" ></text>
+</g>
+<g >
+<title>__Pyx_PyObject_FastCallDict.constprop.0 (1 samples, 0.01%)</title><rect x="968.8" y="165" width="0.2" height="15.0" fill="rgb(236,128,34)" rx="2" ry="2" />
+<text  x="971.82" y="175.5" ></text>
+</g>
+<g >
+<title>npy_clear_floatstatus_barrier (1 samples, 0.01%)</title><rect x="1269.8" y="405" width="0.2" height="15.0" fill="rgb(239,216,38)" rx="2" ry="2" />
+<text  x="1272.78" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="856.1" y="373" width="0.1" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="859.07" y="383.5" ></text>
+</g>
+<g >
+<title>_PyRun_AnyFileObject (209 samples, 2.48%)</title><rect x="15.8" y="325" width="36.8" height="15.0" fill="rgb(241,171,39)" rx="2" ry="2" />
+<text  x="18.80" y="335.5" >_Py..</text>
+</g>
+<g >
+<title>[anon] (1 samples, 0.01%)</title><rect x="385.9" y="405" width="0.2" height="15.0" fill="rgb(247,170,46)" rx="2" ry="2" />
+<text  x="388.89" y="415.5" ></text>
+</g>
+<g >
+<title>PyThread_get_thread_ident (1 samples, 0.01%)</title><rect x="1194.8" y="117" width="0.2" height="15.0" fill="rgb(241,230,39)" rx="2" ry="2" />
+<text  x="1197.84" y="127.5" ></text>
+</g>
+<g >
+<title>PyArg_ParseTupleAndKeywords (1 samples, 0.01%)</title><rect x="968.8" y="101" width="0.2" height="15.0" fill="rgb(241,213,39)" rx="2" ry="2" />
+<text  x="971.82" y="111.5" ></text>
+</g>
+<g >
+<title>find_name_in_mro (2 samples, 0.02%)</title><rect x="838.3" y="357" width="0.4" height="15.0" fill="rgb(248,177,47)" rx="2" ry="2" />
+<text  x="841.30" y="367.5" ></text>
+</g>
+<g >
+<title>[unknown] (4 samples, 0.05%)</title><rect x="201.4" y="229" width="0.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="204.38" y="239.5" ></text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_8_mt19937_mt19937_double (164 samples, 1.95%)</title><rect x="1066.8" y="117" width="28.8" height="15.0" fill="rgb(241,141,40)" rx="2" ry="2" />
+<text  x="1069.79" y="127.5" >__..</text>
+</g>
+<g >
+<title>promote_and_get_info_and_ufuncimpl (3 samples, 0.04%)</title><rect x="1399.2" y="405" width="0.6" height="15.0" fill="rgb(238,184,36)" rx="2" ry="2" />
+<text  x="1402.24" y="415.5" ></text>
+</g>
+<g >
+<title>visit_decref (1 samples, 0.01%)</title><rect x="756.5" y="133" width="0.2" height="15.0" fill="rgb(245,113,44)" rx="2" ry="2" />
+<text  x="759.51" y="143.5" ></text>
+</g>
+<g >
+<title>PyObject_CallMethodObjArgs (4 samples, 0.05%)</title><rect x="964.6" y="197" width="0.7" height="15.0" fill="rgb(237,207,35)" rx="2" ry="2" />
+<text  x="967.59" y="207.5" ></text>
+</g>
+<g >
+<title>PyArray_SearchSorted (1 samples, 0.01%)</title><rect x="851.0" y="405" width="0.1" height="15.0" fill="rgb(247,213,46)" rx="2" ry="2" />
+<text  x="853.97" y="415.5" ></text>
+</g>
+<g >
+<title>array_assign_subscript (1 samples, 0.01%)</title><rect x="1197.3" y="405" width="0.2" height="15.0" fill="rgb(236,134,34)" rx="2" ry="2" />
+<text  x="1200.31" y="415.5" ></text>
+</g>
+<g >
+<title>_PyMem_ArenaAlloc (1 samples, 0.01%)</title><rect x="385.5" y="341" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="388.54" y="351.5" ></text>
+</g>
+<g >
+<title>PyType_IsSubtype (1 samples, 0.01%)</title><rect x="849.6" y="389" width="0.1" height="15.0" fill="rgb(250,230,49)" rx="2" ry="2" />
+<text  x="852.56" y="399.5" ></text>
+</g>
+<g >
+<title>PyArray_TransferNDimToStrided (10 samples, 0.12%)</title><rect x="851.3" y="405" width="1.8" height="15.0" fill="rgb(250,213,49)" rx="2" ry="2" />
+<text  x="854.32" y="415.5" ></text>
+</g>
+<g >
+<title>find_name_in_mro (1 samples, 0.01%)</title><rect x="968.5" y="165" width="0.1" height="15.0" fill="rgb(248,177,47)" rx="2" ry="2" />
+<text  x="971.46" y="175.5" ></text>
+</g>
+<g >
+<title>sem_post (2 samples, 0.02%)</title><rect x="1420.9" y="405" width="0.3" height="15.0" fill="rgb(236,176,35)" rx="2" ry="2" />
+<text  x="1423.87" y="415.5" ></text>
+</g>
+<g >
+<title>tupledealloc (1 samples, 0.01%)</title><rect x="1230.9" y="325" width="0.2" height="15.0" fill="rgb(238,133,36)" rx="2" ry="2" />
+<text  x="1233.90" y="335.5" ></text>
+</g>
+<g >
+<title>ddot_k_HASWELL (1 samples, 0.01%)</title><rect x="1205.2" y="405" width="0.2" height="15.0" fill="rgb(227,215,24)" rx="2" ry="2" />
+<text  x="1208.22" y="415.5" ></text>
+</g>
+<g >
+<title>_PyTuple_FromArraySteal (1 samples, 0.01%)</title><rect x="1232.5" y="357" width="0.2" height="15.0" fill="rgb(227,171,24)" rx="2" ry="2" />
+<text  x="1235.49" y="367.5" ></text>
+</g>
+<g >
+<title>PyArray_MapIterNew (7 samples, 0.08%)</title><rect x="843.6" y="405" width="1.2" height="15.0" fill="rgb(232,213,30)" rx="2" ry="2" />
+<text  x="846.58" y="415.5" ></text>
+</g>
+<g >
+<title>__libc_start_main (209 samples, 2.48%)</title><rect x="15.8" y="389" width="36.8" height="15.0" fill="rgb(247,154,46)" rx="2" ry="2" />
+<text  x="18.80" y="399.5" >__l..</text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="856.6" y="373" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="859.59" y="383.5" ></text>
+</g>
+<g >
+<title>countformat (1 samples, 0.01%)</title><rect x="838.7" y="341" width="0.1" height="15.0" fill="rgb(233,123,31)" rx="2" ry="2" />
+<text  x="841.65" y="351.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1399.1" y="341" width="0.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1402.06" y="351.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (1 samples, 0.01%)</title><rect x="858.9" y="357" width="0.2" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="861.88" y="367.5" ></text>
+</g>
+<g >
+<title>PyEval_EvalCode (1,503 samples, 17.86%)</title><rect x="492.7" y="245" width="264.3" height="15.0" fill="rgb(250,201,49)" rx="2" ry="2" />
+<text  x="495.66" y="255.5" >PyEval_EvalCode</text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (1 samples, 0.01%)</title><rect x="15.8" y="197" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="18.80" y="207.5" ></text>
+</g>
+<g >
+<title>malloc (1 samples, 0.01%)</title><rect x="1270.8" y="389" width="0.2" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="1273.83" y="399.5" ></text>
+</g>
+<g >
+<title>PyObject_GetAttr (1 samples, 0.01%)</title><rect x="51.7" y="85" width="0.2" height="15.0" fill="rgb(235,207,33)" rx="2" ry="2" />
+<text  x="54.69" y="95.5" ></text>
+</g>
+<g >
+<title>cfree (1 samples, 0.01%)</title><rect x="858.9" y="341" width="0.2" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="861.88" y="351.5" ></text>
+</g>
+<g >
+<title>npy_get_floatstatus_after_blas (1 samples, 0.01%)</title><rect x="1270.5" y="405" width="0.2" height="15.0" fill="rgb(236,216,34)" rx="2" ry="2" />
+<text  x="1273.48" y="415.5" ></text>
+</g>
+<g >
+<title>PyContextVar_Get (4 samples, 0.05%)</title><rect x="854.5" y="389" width="0.7" height="15.0" fill="rgb(234,207,32)" rx="2" ry="2" />
+<text  x="857.48" y="399.5" ></text>
+</g>
+<g >
+<title>__libc_start_main (1,361 samples, 16.18%)</title><rect x="957.4" y="389" width="239.4" height="15.0" fill="rgb(247,154,46)" rx="2" ry="2" />
+<text  x="960.38" y="399.5" >__libc_start_main</text>
+</g>
+<g >
+<title>[unknown] (2 samples, 0.02%)</title><rect x="1398.9" y="389" width="0.3" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1401.89" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (3 samples, 0.04%)</title><rect x="910.1" y="309" width="0.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="913.07" y="319.5" ></text>
+</g>
+<g >
+<title>PyContextVar_Get (1 samples, 0.01%)</title><rect x="855.4" y="389" width="0.1" height="15.0" fill="rgb(234,207,32)" rx="2" ry="2" />
+<text  x="858.36" y="399.5" ></text>
+</g>
+<g >
+<title>Py_RunMain (1,361 samples, 16.18%)</title><rect x="957.4" y="341" width="239.4" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="960.38" y="351.5" >Py_RunMain</text>
+</g>
+<g >
+<title>intern_common.part.0 (1 samples, 0.01%)</title><rect x="51.9" y="117" width="0.1" height="15.0" fill="rgb(233,164,31)" rx="2" ry="2" />
+<text  x="54.86" y="127.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="696.2" y="133" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="699.18" y="143.5" ></text>
+</g>
+<g >
+<title>array_zeros (1 samples, 0.01%)</title><rect x="1201.9" y="405" width="0.2" height="15.0" fill="rgb(241,134,39)" rx="2" ry="2" />
+<text  x="1204.88" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_CallFunctionObjArgs (3 samples, 0.04%)</title><rect x="1199.8" y="389" width="0.5" height="15.0" fill="rgb(237,207,35)" rx="2" ry="2" />
+<text  x="1202.77" y="399.5" ></text>
+</g>
+<g >
+<title>rlock_release (1 samples, 0.01%)</title><rect x="1111.1" y="149" width="0.2" height="15.0" fill="rgb(247,142,46)" rx="2" ry="2" />
+<text  x="1114.12" y="159.5" ></text>
+</g>
+<g >
+<title>PyUFunc_GenericReduction (1 samples, 0.01%)</title><rect x="857.8" y="405" width="0.2" height="15.0" fill="rgb(247,226,46)" rx="2" ry="2" />
+<text  x="860.83" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_VectorcallMethod (1 samples, 0.01%)</title><rect x="1194.7" y="165" width="0.1" height="15.0" fill="rgb(248,207,47)" rx="2" ry="2" />
+<text  x="1197.67" y="175.5" ></text>
+</g>
+<g >
+<title>method_get (1 samples, 0.01%)</title><rect x="969.7" y="165" width="0.2" height="15.0" fill="rgb(237,122,35)" rx="2" ry="2" />
+<text  x="972.70" y="175.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="51.5" y="69" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="54.51" y="79.5" ></text>
+</g>
+<g >
+<title>PyType_IsSubtype (1 samples, 0.01%)</title><rect x="1197.1" y="389" width="0.2" height="15.0" fill="rgb(250,230,49)" rx="2" ry="2" />
+<text  x="1200.13" y="399.5" ></text>
+</g>
+<g >
+<title>__Pyx_PyMethod_New (1 samples, 0.01%)</title><rect x="1194.5" y="165" width="0.2" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1197.49" y="175.5" ></text>
+</g>
+<g >
+<title>_Py_module_getattro (1 samples, 0.01%)</title><rect x="51.7" y="69" width="0.2" height="15.0" fill="rgb(243,171,42)" rx="2" ry="2" />
+<text  x="54.69" y="79.5" ></text>
+</g>
+<g >
+<title>__mmap (1 samples, 0.01%)</title><rect x="385.9" y="389" width="0.2" height="15.0" fill="rgb(240,151,39)" rx="2" ry="2" />
+<text  x="388.89" y="399.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="1199.2" y="357" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="1202.24" y="367.5" ></text>
+</g>
+<g >
+<title>void std::vector&lt;vamp::collision::MVT, std::allocator&lt;vamp::collision::MVT&gt; &gt;::_M_realloc_insert&lt;std::vector&lt;std::array&lt;float, 3ul&gt;, std::allocator&lt;std::array&lt;float, 3ul&gt; &gt; &gt;&amp;, float, std::array&lt;float, 3ul&gt; const&amp;, std::array&lt;float, 3ul&gt; const&amp;, float&gt; (17 samples, 0.20%)</title><rect x="48.7" y="133" width="3.0" height="15.0" fill="rgb(244,131,43)" rx="2" ry="2" />
+<text  x="51.70" y="143.5" ></text>
+</g>
+<g >
+<title>PyArray_GenericAccumulateFunction (3 samples, 0.04%)</title><rect x="838.3" y="405" width="0.5" height="15.0" fill="rgb(247,213,46)" rx="2" ry="2" />
+<text  x="841.30" y="415.5" ></text>
+</g>
+<g >
+<title>Py_RunMain (209 samples, 2.48%)</title><rect x="15.8" y="341" width="36.8" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="18.80" y="351.5" >Py_..</text>
+</g>
+<g >
+<title>__mmap (1 samples, 0.01%)</title><rect x="492.5" y="405" width="0.2" height="15.0" fill="rgb(240,151,39)" rx="2" ry="2" />
+<text  x="495.49" y="415.5" ></text>
+</g>
+<g >
+<title>dgemm_nn (1 samples, 0.01%)</title><rect x="1224.6" y="405" width="0.1" height="15.0" fill="rgb(247,193,46)" rx="2" ry="2" />
+<text  x="1227.57" y="415.5" ></text>
+</g>
+<g >
+<title>allocate_from_new_pool (10 samples, 0.12%)</title><rect x="218.6" y="357" width="1.8" height="15.0" fill="rgb(237,128,36)" rx="2" ry="2" />
+<text  x="221.61" y="367.5" ></text>
+</g>
+<g >
+<title>FLOAT_getitem (7 samples, 0.08%)</title><rect x="71.2" y="405" width="1.2" height="15.0" fill="rgb(231,157,29)" rx="2" ry="2" />
+<text  x="74.21" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_CastingConverter (1 samples, 0.01%)</title><rect x="832.0" y="405" width="0.1" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="834.97" y="415.5" ></text>
+</g>
+<g >
+<title>_PyObject_GetMethod (1 samples, 0.01%)</title><rect x="964.6" y="181" width="0.2" height="15.0" fill="rgb(248,171,47)" rx="2" ry="2" />
+<text  x="967.59" y="191.5" ></text>
+</g>
+<g >
+<title>capsule_dealloc (3 samples, 0.04%)</title><rect x="757.4" y="341" width="0.5" height="15.0" fill="rgb(238,99,36)" rx="2" ry="2" />
+<text  x="760.39" y="351.5" ></text>
+</g>
+<g >
+<title>_aligned_strided_to_contig_size8 (105 samples, 1.25%)</title><rect x="916.4" y="405" width="18.5" height="15.0" fill="rgb(240,144,39)" rx="2" ry="2" />
+<text  x="919.40" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_MatrixProduct2 (1 samples, 0.01%)</title><rect x="844.8" y="405" width="0.2" height="15.0" fill="rgb(246,213,45)" rx="2" ry="2" />
+<text  x="847.81" y="415.5" ></text>
+</g>
+<g >
+<title>meth_dealloc (1 samples, 0.01%)</title><rect x="1230.7" y="341" width="0.2" height="15.0" fill="rgb(238,122,36)" rx="2" ry="2" />
+<text  x="1233.73" y="351.5" ></text>
+</g>
+<g >
+<title>tupledealloc (1 samples, 0.01%)</title><rect x="857.8" y="389" width="0.2" height="15.0" fill="rgb(238,133,36)" rx="2" ry="2" />
+<text  x="860.83" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="864.3" y="373" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="867.33" y="383.5" ></text>
+</g>
+<g >
+<title>list_traverse (951 samples, 11.30%)</title><rect x="588.9" y="149" width="167.3" height="15.0" fill="rgb(243,113,42)" rx="2" ry="2" />
+<text  x="591.88" y="159.5" >list_traverse</text>
+</g>
+<g >
+<title>cfree (3 samples, 0.04%)</title><rect x="884.7" y="373" width="0.6" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="887.74" y="383.5" ></text>
+</g>
+<g >
+<title>posix_memalign (1 samples, 0.01%)</title><rect x="48.7" y="117" width="0.2" height="15.0" fill="rgb(244,186,43)" rx="2" ry="2" />
+<text  x="51.70" y="127.5" ></text>
+</g>
+<g >
+<title>gentype_alloc (2 samples, 0.02%)</title><rect x="1236.2" y="405" width="0.3" height="15.0" fill="rgb(238,189,36)" rx="2" ry="2" />
+<text  x="1239.18" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="910.4" y="277" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="913.42" y="287.5" ></text>
+</g>
+<g >
+<title>[unknown] (119 samples, 1.41%)</title><rect x="181.1" y="325" width="21.0" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="184.15" y="335.5" ></text>
+</g>
+<g >
+<title>[unknown] (7 samples, 0.08%)</title><rect x="909.4" y="373" width="1.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="912.36" y="383.5" ></text>
+</g>
+<g >
+<title>[unknown] (151 samples, 1.79%)</title><rect x="884.7" y="405" width="26.6" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="887.74" y="415.5" >[..</text>
+</g>
+<g >
+<title>[unknown] (5 samples, 0.06%)</title><rect x="883.5" y="325" width="0.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="886.51" y="335.5" ></text>
+</g>
+<g >
+<title>fused_binding (210 samples, 2.50%)</title><rect x="15.8" y="421" width="36.9" height="15.0" fill="rgb(243,156,42)" rx="2" ry="2" />
+<text  x="18.80" y="431.5" >fus..</text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="384.5" y="261" width="1.0" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="387.49" y="271.5" ></text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault (209 samples, 2.48%)</title><rect x="15.8" y="229" width="36.8" height="15.0" fill="rgb(228,171,25)" rx="2" ry="2" />
+<text  x="18.80" y="239.5" >_Py..</text>
+</g>
+<g >
+<title>PyObject_Malloc (419 samples, 4.98%)</title><rect x="140.2" y="373" width="73.7" height="15.0" fill="rgb(238,207,36)" rx="2" ry="2" />
+<text  x="143.16" y="383.5" >PyObject..</text>
+</g>
+<g >
+<title>PyUFunc_CheckOverride (1 samples, 0.01%)</title><rect x="857.1" y="405" width="0.2" height="15.0" fill="rgb(245,226,44)" rx="2" ry="2" />
+<text  x="860.12" y="415.5" ></text>
+</g>
+<g >
+<title>malloc (1 samples, 0.01%)</title><rect x="856.6" y="389" width="0.2" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="859.59" y="399.5" ></text>
+</g>
+<g >
+<title>reducelike_promote_and_resolve (1 samples, 0.01%)</title><rect x="1419.6" y="405" width="0.2" height="15.0" fill="rgb(244,175,43)" rx="2" ry="2" />
+<text  x="1422.64" y="415.5" ></text>
+</g>
+<g >
+<title>npyiter_copy_to_buffers (3 samples, 0.04%)</title><rect x="1280.2" y="405" width="0.5" height="15.0" fill="rgb(238,216,36)" rx="2" ry="2" />
+<text  x="1283.15" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (2 samples, 0.02%)</title><rect x="829.7" y="373" width="0.3" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="832.68" y="383.5" ></text>
+</g>
+<g >
+<title>__default_morecore (2 samples, 0.02%)</title><rect x="1208.6" y="357" width="0.3" height="15.0" fill="rgb(246,141,45)" rx="2" ry="2" />
+<text  x="1211.56" y="367.5" ></text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault (2 samples, 0.02%)</title><rect x="964.8" y="165" width="0.3" height="15.0" fill="rgb(228,171,25)" rx="2" ry="2" />
+<text  x="967.77" y="175.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="385.5" y="293" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="388.54" y="303.5" ></text>
+</g>
+<g >
+<title>dgemm_incopy_HASWELL (31 samples, 0.37%)</title><rect x="1209.4" y="405" width="5.5" height="15.0" fill="rgb(227,193,24)" rx="2" ry="2" />
+<text  x="1212.44" y="415.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_6mtrand_11RandomState_13seed (2 samples, 0.02%)</title><rect x="1194.7" y="181" width="0.3" height="15.0" fill="rgb(249,141,48)" rx="2" ry="2" />
+<text  x="1197.67" y="191.5" ></text>
+</g>
+<g >
+<title>PySlice_Unpack (1 samples, 0.01%)</title><rect x="1238.6" y="389" width="0.2" height="15.0" fill="rgb(242,194,40)" rx="2" ry="2" />
+<text  x="1241.64" y="399.5" ></text>
+</g>
+<g >
+<title>PyArray_Return (1 samples, 0.01%)</title><rect x="850.1" y="405" width="0.2" height="15.0" fill="rgb(244,213,43)" rx="2" ry="2" />
+<text  x="853.09" y="415.5" ></text>
+</g>
+<g >
+<title>count_nonzero_int (9 samples, 0.11%)</title><rect x="1203.6" y="405" width="1.6" height="15.0" fill="rgb(238,123,36)" rx="2" ry="2" />
+<text  x="1206.64" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_FromStructInterface (2 samples, 0.02%)</title><rect x="837.9" y="405" width="0.4" height="15.0" fill="rgb(252,213,52)" rx="2" ry="2" />
+<text  x="840.95" y="415.5" ></text>
+</g>
+<g >
+<title>default_builtin_common_dtype (1 samples, 0.01%)</title><rect x="1205.4" y="405" width="0.2" height="15.0" fill="rgb(250,200,49)" rx="2" ry="2" />
+<text  x="1208.40" y="415.5" ></text>
+</g>
+<g >
+<title>object_vacall (3 samples, 0.04%)</title><rect x="964.8" y="181" width="0.5" height="15.0" fill="rgb(230,139,28)" rx="2" ry="2" />
+<text  x="967.77" y="191.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (30 samples, 0.36%)</title><rect x="859.1" y="389" width="5.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="862.06" y="399.5" ></text>
+</g>
+<g >
+<title>Py_BytesMain (1,503 samples, 17.86%)</title><rect x="492.7" y="357" width="264.3" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="495.66" y="367.5" >Py_BytesMain</text>
+</g>
+<g >
+<title>PyArray_IntpConverter (2 samples, 0.02%)</title><rect x="839.5" y="405" width="0.4" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="842.53" y="415.5" ></text>
+</g>
+<g >
+<title>generic_wrapped_legacy_loop (1 samples, 0.01%)</title><rect x="1236.0" y="405" width="0.2" height="15.0" fill="rgb(248,189,47)" rx="2" ry="2" />
+<text  x="1239.00" y="415.5" ></text>
+</g>
+<g >
+<title>cfree (2 samples, 0.02%)</title><rect x="829.7" y="389" width="0.3" height="15.0" fill="rgb(246,123,46)" rx="2" ry="2" />
+<text  x="832.68" y="399.5" ></text>
+</g>
+<g >
+<title>raw_array_assign_scalar (1 samples, 0.01%)</title><rect x="1419.5" y="405" width="0.1" height="15.0" fill="rgb(238,117,36)" rx="2" ry="2" />
+<text  x="1422.47" y="415.5" ></text>
+</g>
+<g >
+<title>void binsearch&lt;npy::floating_point_type&lt;double,  (337 samples, 4.01%)</title><rect x="1430.7" y="405" width="59.3" height="15.0" fill="rgb(248,131,47)" rx="2" ry="2" />
+<text  x="1433.72" y="415.5" >void b..</text>
+</g>
+<g >
+<title>mt19937_gen (47 samples, 0.56%)</title><rect x="1057.5" y="133" width="8.2" height="15.0" fill="rgb(247,124,47)" rx="2" ry="2" />
+<text  x="1060.47" y="143.5" ></text>
+</g>
+<g >
+<title>DOUBLE_subtract_X86_V3 (13 samples, 0.15%)</title><rect x="824.9" y="405" width="2.3" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="827.93" y="415.5" ></text>
+</g>
+<g >
+<title>get_wrapped_legacy_ufunc_loop (1 samples, 0.01%)</title><rect x="1237.8" y="405" width="0.1" height="15.0" fill="rgb(248,170,47)" rx="2" ry="2" />
+<text  x="1240.76" y="415.5" ></text>
+</g>
+<g >
+<title>resolve_descriptors_with_scalars (2 samples, 0.02%)</title><rect x="1420.0" y="405" width="0.3" height="15.0" fill="rgb(241,165,39)" rx="2" ry="2" />
+<text  x="1422.99" y="415.5" ></text>
+</g>
+<g >
+<title>initialize_locals (1 samples, 0.01%)</title><rect x="1195.0" y="197" width="0.2" height="15.0" fill="rgb(235,161,33)" rx="2" ry="2" />
+<text  x="1198.02" y="207.5" ></text>
+</g>
+<g >
+<title>_PyFunction_Vectorcall (2 samples, 0.02%)</title><rect x="1234.4" y="373" width="0.4" height="15.0" fill="rgb(230,171,28)" rx="2" ry="2" />
+<text  x="1237.42" y="383.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (1 samples, 0.01%)</title><rect x="858.9" y="389" width="0.2" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="861.88" y="399.5" ></text>
+</g>
+<g >
+<title>dict_traverse (10 samples, 0.12%)</title><rect x="586.2" y="149" width="1.8" height="15.0" fill="rgb(243,190,42)" rx="2" ry="2" />
+<text  x="589.24" y="159.5" ></text>
+</g>
+<g >
+<title>npy_alloc_cache_dim (1 samples, 0.01%)</title><rect x="1269.2" y="405" width="0.2" height="15.0" fill="rgb(229,216,27)" rx="2" ry="2" />
+<text  x="1272.25" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="973.7" y="149" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="976.74" y="159.5" ></text>
+</g>
+<g >
+<title>PyObject_GC_Del (1 samples, 0.01%)</title><rect x="757.2" y="373" width="0.2" height="15.0" fill="rgb(233,207,31)" rx="2" ry="2" />
+<text  x="760.21" y="383.5" ></text>
+</g>
+<g >
+<title>PyUFuncOverride_GetNonDefaultArrayUfunc (2 samples, 0.02%)</title><rect x="856.8" y="405" width="0.3" height="15.0" fill="rgb(233,226,30)" rx="2" ry="2" />
+<text  x="859.77" y="415.5" ></text>
+</g>
+<g >
+<title>vgetargs1_impl (1 samples, 0.01%)</title><rect x="758.1" y="373" width="0.2" height="15.0" fill="rgb(238,129,36)" rx="2" ry="2" />
+<text  x="761.09" y="383.5" ></text>
+</g>
+<g >
+<title>PyArray_OrderConverter (1 samples, 0.01%)</title><rect x="847.8" y="405" width="0.2" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="850.80" y="415.5" ></text>
+</g>
+<g >
+<title>random_uniform (469 samples, 5.57%)</title><rect x="1111.8" y="165" width="82.5" height="15.0" fill="rgb(232,146,30)" rx="2" ry="2" />
+<text  x="1114.82" y="175.5" >random_un..</text>
+</g>
+<g >
+<title>nanobind::detail::ndarray_export (2 samples, 0.02%)</title><rect x="51.7" y="149" width="0.3" height="15.0" fill="rgb(238,178,36)" rx="2" ry="2" />
+<text  x="54.69" y="159.5" ></text>
+</g>
+<g >
+<title>npyiter_apply_forced_iteration_order (1 samples, 0.01%)</title><rect x="1271.0" y="405" width="0.2" height="15.0" fill="rgb(243,216,41)" rx="2" ry="2" />
+<text  x="1274.01" y="415.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::raise_next_overload_if_null (1 samples, 0.01%)</title><rect x="52.4" y="149" width="0.2" height="15.0" fill="rgb(224,178,21)" rx="2" ry="2" />
+<text  x="55.39" y="159.5" ></text>
+</g>
+<g >
+<title>pthread_cond_signal (1 samples, 0.01%)</title><rect x="1400.6" y="405" width="0.2" height="15.0" fill="rgb(229,158,27)" rx="2" ry="2" />
+<text  x="1403.64" y="415.5" ></text>
+</g>
+<g >
+<title>_typenum_fromtypeobj (1 samples, 0.01%)</title><rect x="1196.8" y="405" width="0.2" height="15.0" fill="rgb(231,156,29)" rx="2" ry="2" />
+<text  x="1199.78" y="415.5" ></text>
+</g>
+<g >
+<title>binary_iop1 (1 samples, 0.01%)</title><rect x="965.5" y="197" width="0.2" height="15.0" fill="rgb(235,129,33)" rx="2" ry="2" />
+<text  x="968.47" y="207.5" ></text>
+</g>
+<g >
+<title>PyObject_GetAttr (14 samples, 0.17%)</title><rect x="966.2" y="213" width="2.4" height="15.0" fill="rgb(235,207,33)" rx="2" ry="2" />
+<text  x="969.18" y="223.5" ></text>
+</g>
+<g >
+<title>cfunction_call (1 samples, 0.01%)</title><rect x="1065.7" y="117" width="0.2" height="15.0" fill="rgb(230,113,28)" rx="2" ry="2" />
+<text  x="1068.74" y="127.5" ></text>
+</g>
+<g >
+<title>scipy_cblas_dgemm64_ (1 samples, 0.01%)</title><rect x="1420.7" y="405" width="0.2" height="15.0" fill="rgb(233,161,31)" rx="2" ry="2" />
+<text  x="1423.70" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="909.5" y="357" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="912.54" y="367.5" ></text>
+</g>
+<g >
+<title>invoke_gc_callback.isra.0 (2 samples, 0.02%)</title><rect x="756.7" y="181" width="0.3" height="15.0" fill="rgb(238,157,36)" rx="2" ry="2" />
+<text  x="759.68" y="191.5" ></text>
+</g>
+<g >
+<title>__Pyx__GetModuleGlobalName (2 samples, 0.02%)</title><rect x="969.0" y="165" width="0.3" height="15.0" fill="rgb(241,128,40)" rx="2" ry="2" />
+<text  x="971.99" y="175.5" ></text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="212.6" y="245" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="215.63" y="255.5" ></text>
+</g>
+<g >
+<title>_PyEvalFrameClearAndPop (3 samples, 0.04%)</title><rect x="1230.6" y="357" width="0.5" height="15.0" fill="rgb(244,171,43)" rx="2" ry="2" />
+<text  x="1233.55" y="367.5" ></text>
+</g>
+<g >
+<title>PyObject_Malloc (1 samples, 0.01%)</title><rect x="858.4" y="389" width="0.1" height="15.0" fill="rgb(238,207,36)" rx="2" ry="2" />
+<text  x="861.35" y="399.5" ></text>
+</g>
+<g >
+<title>_PyHamt_Find.constprop.0 (1 samples, 0.01%)</title><rect x="956.9" y="373" width="0.1" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="959.86" y="383.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1419.3" y="389" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1422.29" y="399.5" ></text>
+</g>
+<g >
+<title>pthread_mutex_lock (1 samples, 0.01%)</title><rect x="884.4" y="373" width="0.2" height="15.0" fill="rgb(240,158,39)" rx="2" ry="2" />
+<text  x="887.39" y="383.5" ></text>
+</g>
+<g >
+<title>discover_descriptor_from_pyfloat (2 samples, 0.02%)</title><rect x="1225.6" y="405" width="0.4" height="15.0" fill="rgb(232,177,30)" rx="2" ry="2" />
+<text  x="1228.63" y="415.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::module_import (1 samples, 0.01%)</title><rect x="51.7" y="133" width="0.2" height="15.0" fill="rgb(238,178,36)" rx="2" ry="2" />
+<text  x="54.69" y="143.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (3 samples, 0.04%)</title><rect x="1198.9" y="373" width="0.5" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="1201.89" y="383.5" ></text>
+</g>
+<g >
+<title>PyArray_CreateSortedStridePerm (1 samples, 0.01%)</title><rect x="833.2" y="405" width="0.2" height="15.0" fill="rgb(231,213,29)" rx="2" ry="2" />
+<text  x="836.20" y="415.5" ></text>
+</g>
+<g >
+<title>method_get (2 samples, 0.02%)</title><rect x="1111.5" y="165" width="0.3" height="15.0" fill="rgb(237,122,35)" rx="2" ry="2" />
+<text  x="1114.47" y="175.5" ></text>
+</g>
+<g >
+<title>DOUBLE_getitem (105 samples, 1.25%)</title><rect x="52.7" y="405" width="18.5" height="15.0" fill="rgb(231,152,29)" rx="2" ry="2" />
+<text  x="55.74" y="415.5" ></text>
+</g>
+<g >
+<title>_contig_to_contig (116 samples, 1.38%)</title><rect x="936.3" y="405" width="20.4" height="15.0" fill="rgb(237,180,35)" rx="2" ry="2" />
+<text  x="939.28" y="415.5" ></text>
+</g>
+<g >
+<title>__libc_start_main (1,503 samples, 17.86%)</title><rect x="492.7" y="389" width="264.3" height="15.0" fill="rgb(247,154,46)" rx="2" ry="2" />
+<text  x="495.66" y="399.5" >__libc_start_main</text>
+</g>
+<g >
+<title>npy_free_cache_dim (1 samples, 0.01%)</title><rect x="1270.3" y="405" width="0.2" height="15.0" fill="rgb(229,216,27)" rx="2" ry="2" />
+<text  x="1273.30" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="910.4" y="293" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="913.42" y="303.5" ></text>
+</g>
+<g >
+<title>mt19937_gen (43 samples, 0.51%)</title><rect x="1186.8" y="133" width="7.5" height="15.0" fill="rgb(247,124,47)" rx="2" ry="2" />
+<text  x="1189.75" y="143.5" ></text>
+</g>
+<g >
+<title>PyContextVar_Get.cold (1 samples, 0.01%)</title><rect x="855.2" y="389" width="0.2" height="15.0" fill="rgb(243,207,41)" rx="2" ry="2" />
+<text  x="858.19" y="399.5" ></text>
+</g>
+<g >
+<title>rlock_acquire (1 samples, 0.01%)</title><rect x="1194.8" y="133" width="0.2" height="15.0" fill="rgb(242,142,41)" rx="2" ry="2" />
+<text  x="1197.84" y="143.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (2 samples, 0.02%)</title><rect x="965.7" y="213" width="0.3" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="968.65" y="223.5" ></text>
+</g>
+<g >
+<title>tupledealloc (1 samples, 0.01%)</title><rect x="1430.5" y="389" width="0.2" height="15.0" fill="rgb(238,133,36)" rx="2" ry="2" />
+<text  x="1433.55" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="213.7" y="277" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.69" y="287.5" ></text>
+</g>
+<g >
+<title>PyArray_PrepareTwoRawArrayIter (1 samples, 0.01%)</title><rect x="848.9" y="405" width="0.1" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="851.85" y="415.5" ></text>
+</g>
+<g >
+<title>qsort_r (1 samples, 0.01%)</title><rect x="848.7" y="389" width="0.2" height="15.0" fill="rgb(234,171,32)" rx="2" ry="2" />
+<text  x="851.68" y="399.5" ></text>
+</g>
+<g >
+<title>textiowrapper_traverse (1 samples, 0.01%)</title><rect x="756.5" y="149" width="0.2" height="15.0" fill="rgb(243,171,42)" rx="2" ry="2" />
+<text  x="759.51" y="159.5" ></text>
+</g>
+<g >
+<title>[unknown] (54 samples, 0.64%)</title><rect x="204.2" y="341" width="9.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="207.19" y="351.5" ></text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_7_common_double_fill (551 samples, 6.55%)</title><rect x="968.8" y="181" width="96.9" height="15.0" fill="rgb(224,141,21)" rx="2" ry="2" />
+<text  x="971.82" y="191.5" >__pyx_f_5nu..</text>
+</g>
+<g >
+<title>PyArray_Pack (4 samples, 0.05%)</title><rect x="848.0" y="405" width="0.7" height="15.0" fill="rgb(242,213,40)" rx="2" ry="2" />
+<text  x="850.97" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (10 samples, 0.12%)</title><rect x="218.6" y="341" width="1.8" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="221.61" y="351.5" ></text>
+</g>
+<g >
+<title>_PyEvalFramePushAndInit (1 samples, 0.01%)</title><rect x="1195.0" y="213" width="0.2" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="1198.02" y="223.5" ></text>
+</g>
+<g >
+<title>PyMem_RawFree@plt (1 samples, 0.01%)</title><rect x="856.2" y="405" width="0.2" height="15.0" fill="rgb(231,213,29)" rx="2" ry="2" />
+<text  x="859.24" y="415.5" ></text>
+</g>
+<g >
+<title>_PyStack_UnpackDict (2 samples, 0.02%)</title><rect x="1232.0" y="341" width="0.3" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1234.96" y="351.5" ></text>
+</g>
+<g >
+<title>_PyEval_EvalFrameDefault.cold (1 samples, 0.01%)</title><rect x="964.1" y="229" width="0.1" height="15.0" fill="rgb(243,171,41)" rx="2" ry="2" />
+<text  x="967.07" y="239.5" ></text>
+</g>
+<g >
+<title>set_dealloc (1 samples, 0.01%)</title><rect x="1230.9" y="341" width="0.2" height="15.0" fill="rgb(238,154,36)" rx="2" ry="2" />
+<text  x="1233.90" y="351.5" ></text>
+</g>
+<g >
+<title>vamp::collision::MVT::build_spatial_grid_two_phase (16 samples, 0.19%)</title><rect x="48.9" y="117" width="2.8" height="15.0" fill="rgb(247,117,46)" rx="2" ry="2" />
+<text  x="51.87" y="127.5" ></text>
+</g>
+<g >
+<title>gc_collect_main (1,498 samples, 17.80%)</title><rect x="493.2" y="181" width="263.5" height="15.0" fill="rgb(247,170,46)" rx="2" ry="2" />
+<text  x="496.19" y="191.5" >gc_collect_main</text>
+</g>
+<g >
+<title>array_richcompare (4 samples, 0.05%)</title><rect x="1200.3" y="405" width="0.7" height="15.0" fill="rgb(248,134,47)" rx="2" ry="2" />
+<text  x="1203.30" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_ResolveWritebackIfCopy (2 samples, 0.02%)</title><rect x="849.7" y="405" width="0.4" height="15.0" fill="rgb(248,213,48)" rx="2" ry="2" />
+<text  x="852.73" y="415.5" ></text>
+</g>
+<g >
+<title>_PyRun_SimpleFileObject (1,361 samples, 16.18%)</title><rect x="957.4" y="309" width="239.4" height="15.0" fill="rgb(241,171,39)" rx="2" ry="2" />
+<text  x="960.38" y="319.5" >_PyRun_SimpleFileObject</text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="885.1" y="309" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="888.09" y="319.5" ></text>
+</g>
+<g >
+<title>PyArray_DTypeFromObject (2 samples, 0.02%)</title><rect x="833.4" y="405" width="0.3" height="15.0" fill="rgb(241,213,39)" rx="2" ry="2" />
+<text  x="836.38" y="415.5" ></text>
+</g>
+<g >
+<title>PyNumber_InPlaceMultiply (1 samples, 0.01%)</title><rect x="965.5" y="213" width="0.2" height="15.0" fill="rgb(240,210,39)" rx="2" ry="2" />
+<text  x="968.47" y="223.5" ></text>
+</g>
+<g >
+<title>malloc (3 samples, 0.04%)</title><rect x="910.6" y="373" width="0.5" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="913.59" y="383.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="385.5" y="277" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="388.54" y="287.5" ></text>
+</g>
+<g >
+<title>is_anyscalar_exact (2 samples, 0.02%)</title><rect x="1237.9" y="405" width="0.4" height="15.0" fill="rgb(243,129,42)" rx="2" ry="2" />
+<text  x="1240.94" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="763.0" y="389" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="766.02" y="399.5" ></text>
+</g>
+<g >
+<title>__pyx_pw_5numpy_6random_6mtrand_1seed (3 samples, 0.04%)</title><rect x="1194.5" y="197" width="0.5" height="15.0" fill="rgb(249,141,48)" rx="2" ry="2" />
+<text  x="1197.49" y="207.5" ></text>
+</g>
+<g >
+<title>float32_input (33 samples, 0.39%)</title><rect x="10.0" y="421" width="5.8" height="15.0" fill="rgb(234,158,31)" rx="2" ry="2" />
+<text  x="13.00" y="431.5" ></text>
+</g>
+<g >
+<title>_PyDict_GetItemStringWithError (1 samples, 0.01%)</title><rect x="1197.7" y="357" width="0.1" height="15.0" fill="rgb(242,171,41)" rx="2" ry="2" />
+<text  x="1200.66" y="367.5" ></text>
+</g>
+<g >
+<title>__Pyx_PyObject_FastCallDict.constprop.0 (1 samples, 0.01%)</title><rect x="1065.7" y="133" width="0.2" height="15.0" fill="rgb(236,128,34)" rx="2" ry="2" />
+<text  x="1068.74" y="143.5" ></text>
+</g>
+<g >
+<title>_Py_module_getattro (2 samples, 0.02%)</title><rect x="1096.5" y="181" width="0.4" height="15.0" fill="rgb(243,171,42)" rx="2" ry="2" />
+<text  x="1099.52" y="191.5" ></text>
+</g>
+<g >
+<title>pyrun_file (1,361 samples, 16.18%)</title><rect x="957.4" y="293" width="239.4" height="15.0" fill="rgb(237,194,35)" rx="2" ry="2" />
+<text  x="960.38" y="303.5" >pyrun_file</text>
+</g>
+<g >
+<title>float_dealloc (1 samples, 0.01%)</title><rect x="798.9" y="389" width="0.2" height="15.0" fill="rgb(238,158,36)" rx="2" ry="2" />
+<text  x="801.90" y="399.5" ></text>
+</g>
+<g >
+<title>npyiter_check_casting (1 samples, 0.01%)</title><rect x="1279.5" y="405" width="0.1" height="15.0" fill="rgb(243,216,42)" rx="2" ry="2" />
+<text  x="1282.45" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_NewFromDescr_int (14 samples, 0.17%)</title><rect x="845.3" y="405" width="2.5" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="848.34" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_GetCastInfo (1 samples, 0.01%)</title><rect x="838.8" y="405" width="0.2" height="15.0" fill="rgb(248,213,47)" rx="2" ry="2" />
+<text  x="841.83" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_UpdateFlags (4 samples, 0.05%)</title><rect x="853.1" y="405" width="0.7" height="15.0" fill="rgb(241,213,39)" rx="2" ry="2" />
+<text  x="856.08" y="415.5" ></text>
+</g>
+<g >
+<title>PyLong_AsLongLong (1 samples, 0.01%)</title><rect x="1226.2" y="389" width="0.1" height="15.0" fill="rgb(247,217,46)" rx="2" ry="2" />
+<text  x="1229.15" y="399.5" ></text>
+</g>
+<g >
+<title>run_mod (209 samples, 2.48%)</title><rect x="15.8" y="277" width="36.8" height="15.0" fill="rgb(253,156,53)" rx="2" ry="2" />
+<text  x="18.80" y="287.5" >run..</text>
+</g>
+<g >
+<title>sem_trywait (1 samples, 0.01%)</title><rect x="1421.2" y="405" width="0.2" height="15.0" fill="rgb(237,176,35)" rx="2" ry="2" />
+<text  x="1424.22" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_SafeCast (2 samples, 0.02%)</title><rect x="850.3" y="405" width="0.3" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="853.26" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (3 samples, 0.04%)</title><rect x="884.7" y="325" width="0.6" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="887.74" y="335.5" ></text>
+</g>
+<g >
+<title>_PyRun_AnyFileObject (1,503 samples, 17.86%)</title><rect x="492.7" y="325" width="264.3" height="15.0" fill="rgb(241,171,39)" rx="2" ry="2" />
+<text  x="495.66" y="335.5" >_PyRun_AnyFileObject</text>
+</g>
+<g >
+<title>pyrun_file (209 samples, 2.48%)</title><rect x="15.8" y="293" width="36.8" height="15.0" fill="rgb(237,194,35)" rx="2" ry="2" />
+<text  x="18.80" y="303.5" >pyr..</text>
+</g>
+<g >
+<title>PyArray_ConcatenateInto (2 samples, 0.02%)</title><rect x="832.8" y="405" width="0.4" height="15.0" fill="rgb(245,213,44)" rx="2" ry="2" />
+<text  x="835.85" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (42 samples, 0.50%)</title><rect x="194.7" y="277" width="7.4" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="197.69" y="287.5" ></text>
+</g>
+<g >
+<title>[_core_ext.abi3.so] (208 samples, 2.47%)</title><rect x="16.0" y="197" width="36.6" height="15.0" fill="rgb(243,177,42)" rx="2" ry="2" />
+<text  x="18.98" y="207.5" >[_c..</text>
+</g>
+<g >
+<title>PyArray_IntpFromIndexSequence (1 samples, 0.01%)</title><rect x="839.9" y="405" width="0.2" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="842.88" y="415.5" ></text>
+</g>
+<g >
+<title>set_traverse (1 samples, 0.01%)</title><rect x="756.3" y="149" width="0.2" height="15.0" fill="rgb(243,154,42)" rx="2" ry="2" />
+<text  x="759.33" y="159.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1399.1" y="357" width="0.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1402.06" y="367.5" ></text>
+</g>
+<g >
+<title>define_cast_for_descrs (2 samples, 0.02%)</title><rect x="1208.9" y="405" width="0.4" height="15.0" fill="rgb(239,200,38)" rx="2" ry="2" />
+<text  x="1211.92" y="415.5" ></text>
+</g>
+<g >
+<title>PyDataMem_GetHandler (8 samples, 0.10%)</title><rect x="854.1" y="405" width="1.4" height="15.0" fill="rgb(245,204,44)" rx="2" ry="2" />
+<text  x="857.13" y="415.5" ></text>
+</g>
+<g >
+<title>PyEval_RestoreThread (3 samples, 0.04%)</title><rect x="1202.8" y="389" width="0.5" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="1205.76" y="399.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (5 samples, 0.06%)</title><rect x="1224.7" y="389" width="0.9" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="1227.75" y="399.5" ></text>
+</g>
+<g >
+<title>PyObject_GetIter (1 samples, 0.01%)</title><rect x="1230.2" y="357" width="0.2" height="15.0" fill="rgb(240,207,38)" rx="2" ry="2" />
+<text  x="1233.20" y="367.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (144 samples, 1.71%)</title><rect x="885.3" y="389" width="25.3" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="888.27" y="399.5" >[..</text>
+</g>
+<g >
+<title>[unknown] (2 samples, 0.02%)</title><rect x="213.3" y="229" width="0.4" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.34" y="239.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="48.3" y="149" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="51.35" y="159.5" ></text>
+</g>
+<g >
+<title>hamt_find.cold (1 samples, 0.01%)</title><rect x="956.9" y="357" width="0.1" height="15.0" fill="rgb(243,149,41)" rx="2" ry="2" />
+<text  x="959.86" y="367.5" ></text>
+</g>
+<g >
+<title>visit_reachable (3 samples, 0.04%)</title><rect x="587.5" y="133" width="0.5" height="15.0" fill="rgb(241,113,40)" rx="2" ry="2" />
+<text  x="590.47" y="143.5" ></text>
+</g>
+<g >
+<title>PyObject_Vectorcall (47 samples, 0.56%)</title><rect x="1226.5" y="389" width="8.3" height="15.0" fill="rgb(230,207,28)" rx="2" ry="2" />
+<text  x="1229.51" y="399.5" ></text>
+</g>
+<g >
+<title>simd_binary_scalar2_equal_u64 (31 samples, 0.37%)</title><rect x="1421.4" y="405" width="5.5" height="15.0" fill="rgb(234,156,32)" rx="2" ry="2" />
+<text  x="1424.40" y="415.5" ></text>
+</g>
+<g >
+<title>malloc (1 samples, 0.01%)</title><rect x="1239.2" y="405" width="0.1" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="1242.17" y="415.5" ></text>
+</g>
+<g >
+<title>NpyIter_Deallocate (3 samples, 0.04%)</title><rect x="829.5" y="405" width="0.5" height="15.0" fill="rgb(245,152,45)" rx="2" ry="2" />
+<text  x="832.51" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_MultiplyList (2 samples, 0.02%)</title><rect x="845.0" y="405" width="0.3" height="15.0" fill="rgb(232,213,30)" rx="2" ry="2" />
+<text  x="847.98" y="415.5" ></text>
+</g>
+<g >
+<title>_PyDict_GetItem_KnownHash (2 samples, 0.02%)</title><rect x="969.0" y="149" width="0.3" height="15.0" fill="rgb(241,171,40)" rx="2" ry="2" />
+<text  x="971.99" y="159.5" ></text>
+</g>
+<g >
+<title>PyObject_GetAttr (1 samples, 0.01%)</title><rect x="15.8" y="213" width="0.2" height="15.0" fill="rgb(235,207,33)" rx="2" ry="2" />
+<text  x="18.80" y="223.5" ></text>
+</g>
+<g >
+<title>[unknown] (23 samples, 0.27%)</title><rect x="376.9" y="277" width="4.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="379.92" y="287.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (1 samples, 0.01%)</title><rect x="1110.8" y="149" width="0.1" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="1113.77" y="159.5" ></text>
+</g>
+<g >
+<title>raw_array_assign_array (104 samples, 1.24%)</title><rect x="1401.2" y="405" width="18.3" height="15.0" fill="rgb(239,117,37)" rx="2" ry="2" />
+<text  x="1404.17" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_VectorcallMethod (170 samples, 2.02%)</title><rect x="1065.7" y="181" width="29.9" height="15.0" fill="rgb(248,207,47)" rx="2" ry="2" />
+<text  x="1068.74" y="191.5" >Py..</text>
+</g>
+<g >
+<title>unicode_dealloc (1 samples, 0.01%)</title><rect x="756.7" y="165" width="0.2" height="15.0" fill="rgb(238,145,36)" rx="2" ry="2" />
+<text  x="759.68" y="175.5" ></text>
+</g>
+<g >
+<title>PyArray_GetCastingImpl (2 samples, 0.02%)</title><rect x="839.0" y="405" width="0.4" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="842.00" y="415.5" ></text>
+</g>
+<g >
+<title>NpyIter_AdvancedNew (1 samples, 0.01%)</title><rect x="829.3" y="405" width="0.2" height="15.0" fill="rgb(232,152,30)" rx="2" ry="2" />
+<text  x="832.33" y="415.5" ></text>
+</g>
+<g >
+<title>legacy_array_method_auxdata_free (1 samples, 0.01%)</title><rect x="1239.0" y="405" width="0.2" height="15.0" fill="rgb(246,133,46)" rx="2" ry="2" />
+<text  x="1241.99" y="415.5" ></text>
+</g>
+<g >
+<title>_PyObject_Calloc (164 samples, 1.95%)</title><rect x="309.9" y="373" width="28.9" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="312.90" y="383.5" >_P..</text>
+</g>
+<g >
+<title>PyArray_AxisConverter (1 samples, 0.01%)</title><rect x="831.6" y="405" width="0.2" height="15.0" fill="rgb(240,213,38)" rx="2" ry="2" />
+<text  x="834.62" y="415.5" ></text>
+</g>
+<g >
+<title>npyiter_allocate_arrays (1 samples, 0.01%)</title><rect x="1270.7" y="405" width="0.1" height="15.0" fill="rgb(245,216,44)" rx="2" ry="2" />
+<text  x="1273.66" y="415.5" ></text>
+</g>
+<g >
+<title>gc_collect_with_callback (1,500 samples, 17.83%)</title><rect x="493.2" y="197" width="263.8" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="496.19" y="207.5" >gc_collect_with_callback</text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_8_mt19937_mt19937_double (522 samples, 6.20%)</title><rect x="973.9" y="149" width="91.8" height="15.0" fill="rgb(241,141,40)" rx="2" ry="2" />
+<text  x="976.92" y="159.5" >__pyx_f_5n..</text>
+</g>
+<g >
+<title>npyiter_iternext_itflags0_dims1_iters1 (24 samples, 0.29%)</title><rect x="1282.6" y="405" width="4.2" height="15.0" fill="rgb(229,216,27)" rx="2" ry="2" />
+<text  x="1285.62" y="415.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::func_create&lt;false, true, nanobind_cv_ext_exec_impl (198 samples, 2.35%)</title><rect x="17.7" y="165" width="34.9" height="15.0" fill="rgb(238,178,36)" rx="2" ry="2" />
+<text  x="20.74" y="175.5" >na..</text>
+</g>
+<g >
+<title>solve_may_share_memory (1 samples, 0.01%)</title><rect x="1427.0" y="405" width="0.2" height="15.0" fill="rgb(246,184,45)" rx="2" ry="2" />
+<text  x="1430.03" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (22 samples, 0.26%)</title><rect x="488.6" y="405" width="3.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="491.62" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (3 samples, 0.04%)</title><rect x="385.0" y="245" width="0.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="388.01" y="255.5" ></text>
+</g>
+<g >
+<title>pthread_mutex_lock (1 samples, 0.01%)</title><rect x="911.1" y="373" width="0.2" height="15.0" fill="rgb(240,158,39)" rx="2" ry="2" />
+<text  x="914.12" y="383.5" ></text>
+</g>
+<g >
+<title>_PyArg_ParseTuple_SizeT (2 samples, 0.02%)</title><rect x="757.9" y="389" width="0.4" height="15.0" fill="rgb(244,171,43)" rx="2" ry="2" />
+<text  x="760.92" y="399.5" ></text>
+</g>
+<g >
+<title>unicode_hash (1 samples, 0.01%)</title><rect x="1197.7" y="341" width="0.1" height="15.0" fill="rgb(241,145,40)" rx="2" ry="2" />
+<text  x="1200.66" y="351.5" ></text>
+</g>
+<g >
+<title>DOUBLE_multiply_X86_V3 (35 samples, 0.42%)</title><rect x="792.6" y="405" width="6.1" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="795.57" y="415.5" ></text>
+</g>
+<g >
+<title>clone_combined_dict_keys (3 samples, 0.04%)</title><rect x="1233.5" y="341" width="0.6" height="15.0" fill="rgb(242,102,41)" rx="2" ry="2" />
+<text  x="1236.54" y="351.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::nb_func_vectorcall_complex (207 samples, 2.46%)</title><rect x="16.2" y="181" width="36.4" height="15.0" fill="rgb(252,178,52)" rx="2" ry="2" />
+<text  x="19.16" y="191.5" >nan..</text>
+</g>
+<g >
+<title>dgemm_kernel_HASWELL (55 samples, 0.65%)</title><rect x="1214.9" y="405" width="9.7" height="15.0" fill="rgb(227,193,24)" rx="2" ry="2" />
+<text  x="1217.90" y="415.5" ></text>
+</g>
+<g >
+<title>double_subtract (1 samples, 0.01%)</title><rect x="1235.5" y="405" width="0.2" height="15.0" fill="rgb(243,196,42)" rx="2" ry="2" />
+<text  x="1238.48" y="415.5" ></text>
+</g>
+<g >
+<title>PyTraceMalloc_Track (2 samples, 0.02%)</title><rect x="855.7" y="389" width="0.4" height="15.0" fill="rgb(242,230,40)" rx="2" ry="2" />
+<text  x="858.71" y="399.5" ></text>
+</g>
+<g >
+<title>PyArray_Zeros_int (1 samples, 0.01%)</title><rect x="853.8" y="405" width="0.2" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="856.78" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (3 samples, 0.04%)</title><rect x="884.7" y="357" width="0.6" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="887.74" y="367.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::capsule_new (3 samples, 0.04%)</title><rect x="757.4" y="325" width="0.5" height="15.0" fill="rgb(235,178,33)" rx="2" ry="2" />
+<text  x="760.39" y="335.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (9 samples, 0.11%)</title><rect x="16.2" y="165" width="1.5" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="19.16" y="175.5" ></text>
+</g>
+<g >
+<title>PyArray_FailUnlessWriteable (1 samples, 0.01%)</title><rect x="836.4" y="405" width="0.1" height="15.0" fill="rgb(241,213,40)" rx="2" ry="2" />
+<text  x="839.37" y="415.5" ></text>
+</g>
+<g >
+<title>dispatcher_vectorcall (51 samples, 0.61%)</title><rect x="1226.3" y="405" width="9.0" height="15.0" fill="rgb(230,177,28)" rx="2" ry="2" />
+<text  x="1229.33" y="415.5" ></text>
+</g>
+<g >
+<title>[anon] (32 samples, 0.38%)</title><rect x="858.9" y="405" width="5.6" height="15.0" fill="rgb(247,170,46)" rx="2" ry="2" />
+<text  x="861.88" y="415.5" ></text>
+</g>
+<g >
+<title>broadcast_strides (1 samples, 0.01%)</title><rect x="1202.1" y="405" width="0.1" height="15.0" fill="rgb(241,136,39)" rx="2" ry="2" />
+<text  x="1205.06" y="415.5" ></text>
+</g>
+<g >
+<title>PyArray_ConcatenateArrays (2 samples, 0.02%)</title><rect x="832.5" y="405" width="0.3" height="15.0" fill="rgb(245,213,44)" rx="2" ry="2" />
+<text  x="835.50" y="415.5" ></text>
+</g>
+<g >
+<title>[unknown] (46 samples, 0.55%)</title><rect x="205.6" y="309" width="8.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="208.60" y="319.5" ></text>
+</g>
+<g >
+<title>_operator_index (1 samples, 0.01%)</title><rect x="1195.4" y="213" width="0.1" height="15.0" fill="rgb(250,172,49)" rx="2" ry="2" />
+<text  x="1198.37" y="223.5" ></text>
+</g>
+<g >
+<title>PyArray_FromAny_int (5 samples, 0.06%)</title><rect x="836.7" y="405" width="0.9" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="839.72" y="415.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (1 samples, 0.01%)</title><rect x="1430.2" y="389" width="0.2" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="1433.19" y="399.5" ></text>
+</g>
+<g >
+<title>PyObject_GetAttrString (2 samples, 0.02%)</title><rect x="838.3" y="389" width="0.4" height="15.0" fill="rgb(243,207,42)" rx="2" ry="2" />
+<text  x="841.30" y="399.5" ></text>
+</g>
+<g >
+<title>allocate_from_new_pool (22 samples, 0.26%)</title><rect x="488.6" y="389" width="3.9" height="15.0" fill="rgb(237,128,36)" rx="2" ry="2" />
+<text  x="491.62" y="399.5" ></text>
+</g>
+<g >
+<title>nanobind::detail::ndarray_dec_ref (3 samples, 0.04%)</title><rect x="757.4" y="357" width="0.5" height="15.0" fill="rgb(245,178,44)" rx="2" ry="2" />
+<text  x="760.39" y="367.5" ></text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="1430.0" y="373" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="1433.02" y="383.5" ></text>
+</g>
+<g >
+<title>take_gil (1 samples, 0.01%)</title><rect x="884.4" y="389" width="0.2" height="15.0" fill="rgb(229,101,27)" rx="2" ry="2" />
+<text  x="887.39" y="399.5" ></text>
+</g>
+<g >
+<title>discover_descriptor_from_pylong (2 samples, 0.02%)</title><rect x="1226.0" y="405" width="0.3" height="15.0" fill="rgb(247,177,46)" rx="2" ry="2" />
+<text  x="1228.98" y="415.5" ></text>
+</g>
+<g >
+<title>cfunction_call (1 samples, 0.01%)</title><rect x="1194.8" y="149" width="0.2" height="15.0" fill="rgb(230,113,28)" rx="2" ry="2" />
+<text  x="1197.84" y="159.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="51.5" y="85" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="54.51" y="95.5" ></text>
+</g>
+<g >
+<title>PyObject_GetAttrString (1 samples, 0.01%)</title><rect x="52.2" y="117" width="0.2" height="15.0" fill="rgb(243,207,42)" rx="2" ry="2" />
+<text  x="55.22" y="127.5" ></text>
+</g>
+<g >
+<title>_PyFunction_Vectorcall (1 samples, 0.01%)</title><rect x="965.1" y="165" width="0.2" height="15.0" fill="rgb(230,171,28)" rx="2" ry="2" />
+<text  x="968.12" y="175.5" ></text>
+</g>
+<g >
+<title>PyObject_Init (1 samples, 0.01%)</title><rect x="844.6" y="389" width="0.2" height="15.0" fill="rgb(236,207,34)" rx="2" ry="2" />
+<text  x="847.63" y="399.5" ></text>
+</g>
+<g >
+<title>_PyObject_Call (4 samples, 0.05%)</title><rect x="1231.8" y="357" width="0.7" height="15.0" fill="rgb(230,171,28)" rx="2" ry="2" />
+<text  x="1234.78" y="367.5" ></text>
+</g>
+<g >
+<title>PyArray_DiscoverDTypeAndShape_Recursive (11 samples, 0.13%)</title><rect x="834.4" y="405" width="2.0" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="837.43" y="415.5" ></text>
+</g>
+<g >
+<title>fetestexcept (1 samples, 0.01%)</title><rect x="1269.8" y="389" width="0.2" height="15.0" fill="rgb(238,178,37)" rx="2" ry="2" />
+<text  x="1272.78" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (54 samples, 0.64%)</title><rect x="371.5" y="325" width="9.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="374.47" y="335.5" ></text>
+</g>
+<g >
+<title>__Pyx_PyObject_FastCallDict.constprop.1 (1 samples, 0.01%)</title><rect x="1194.8" y="165" width="0.2" height="15.0" fill="rgb(234,128,32)" rx="2" ry="2" />
+<text  x="1197.84" y="175.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="213.7" y="293" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.69" y="303.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1208.7" y="309" width="0.2" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1211.74" y="319.5" ></text>
+</g>
+<g >
+<title>[unknown] (11 samples, 0.13%)</title><rect x="211.8" y="261" width="1.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="214.75" y="271.5" ></text>
+</g>
+<g >
+<title>[unknown] (6 samples, 0.07%)</title><rect x="909.5" y="341" width="1.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="912.54" y="351.5" ></text>
+</g>
+<g >
+<title>ufunc_accumulate (1 samples, 0.01%)</title><rect x="1427.7" y="405" width="0.2" height="15.0" fill="rgb(245,129,45)" rx="2" ry="2" />
+<text  x="1430.73" y="415.5" ></text>
+</g>
+<g >
+<title>npyiter_find_buffering_setup (4 samples, 0.05%)</title><rect x="1281.9" y="405" width="0.7" height="15.0" fill="rgb(238,216,36)" rx="2" ry="2" />
+<text  x="1284.91" y="415.5" ></text>
+</g>
+<g >
+<title>[libm.so.6] (144 samples, 1.71%)</title><rect x="799.6" y="389" width="25.3" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="802.60" y="399.5" >[..</text>
+</g>
+<g >
+<title>NpyIter_GetInnerLoopSizePtr (1 samples, 0.01%)</title><rect x="830.0" y="405" width="0.2" height="15.0" fill="rgb(235,152,33)" rx="2" ry="2" />
+<text  x="833.03" y="415.5" ></text>
+</g>
+<g >
+<title>PyImport_ImportModuleLevelObject (7 samples, 0.08%)</title><rect x="964.2" y="213" width="1.3" height="15.0" fill="rgb(241,226,39)" rx="2" ry="2" />
+<text  x="967.24" y="223.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="848.9" y="373" width="0.1" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="851.85" y="383.5" ></text>
+</g>
+<g >
+<title>va_build_value (1 samples, 0.01%)</title><rect x="838.7" y="373" width="0.1" height="15.0" fill="rgb(245,85,44)" rx="2" ry="2" />
+<text  x="841.65" y="383.5" ></text>
+</g>
+<g >
+<title>python_builtins_are_known_scalar_types (1 samples, 0.01%)</title><rect x="1401.0" y="405" width="0.2" height="15.0" fill="rgb(241,188,39)" rx="2" ry="2" />
+<text  x="1404.00" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="51.5" y="53" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="54.51" y="63.5" ></text>
+</g>
+<g >
+<title>[unknown] (17 samples, 0.20%)</title><rect x="382.6" y="325" width="2.9" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="385.55" y="335.5" ></text>
+</g>
+<g >
+<title>PyArray_CompareLists (2 samples, 0.02%)</title><rect x="832.1" y="405" width="0.4" height="15.0" fill="rgb(234,213,32)" rx="2" ry="2" />
+<text  x="835.14" y="415.5" ></text>
+</g>
+<g >
+<title>PyEval_EvalCode (1,361 samples, 16.18%)</title><rect x="957.4" y="245" width="239.4" height="15.0" fill="rgb(250,201,49)" rx="2" ry="2" />
+<text  x="960.38" y="255.5" >PyEval_EvalCode</text>
+</g>
+<g >
+<title>_Py_module_getattro (10 samples, 0.12%)</title><rect x="966.9" y="197" width="1.7" height="15.0" fill="rgb(243,171,42)" rx="2" ry="2" />
+<text  x="969.88" y="207.5" ></text>
+</g>
+<g >
+<title>method_get (1 samples, 0.01%)</title><rect x="52.2" y="85" width="0.2" height="15.0" fill="rgb(237,122,35)" rx="2" ry="2" />
+<text  x="55.22" y="95.5" ></text>
+</g>
+<g >
+<title>PyObject_Vectorcall (1 samples, 0.01%)</title><rect x="493.0" y="213" width="0.2" height="15.0" fill="rgb(230,207,28)" rx="2" ry="2" />
+<text  x="496.01" y="223.5" ></text>
+</g>
+<g >
+<title>_PyObject_GC_New (37 samples, 0.44%)</title><rect x="213.9" y="373" width="6.5" height="15.0" fill="rgb(232,171,30)" rx="2" ry="2" />
+<text  x="216.86" y="383.5" ></text>
+</g>
+<g >
+<title>[unknown] (27 samples, 0.32%)</title><rect x="213.9" y="357" width="4.7" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="216.86" y="367.5" ></text>
+</g>
+<g >
+<title>_PyObject_GC_New (267 samples, 3.17%)</title><rect x="338.8" y="373" width="46.9" height="15.0" fill="rgb(232,171,30)" rx="2" ry="2" />
+<text  x="341.75" y="383.5" >_PyO..</text>
+</g>
+<g >
+<title>PyMem_Malloc (1 samples, 0.01%)</title><rect x="856.1" y="405" width="0.1" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="859.07" y="415.5" ></text>
+</g>
+<g >
+<title>npyiter_prepare_operands (1 samples, 0.01%)</title><rect x="1290.2" y="405" width="0.2" height="15.0" fill="rgb(243,216,42)" rx="2" ry="2" />
+<text  x="1293.18" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="833.0" y="373" width="0.2" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="836.02" y="383.5" ></text>
+</g>
+<g >
+<title>_start (1,503 samples, 17.86%)</title><rect x="492.7" y="405" width="264.3" height="15.0" fill="rgb(239,139,37)" rx="2" ry="2" />
+<text  x="495.66" y="415.5" >_start</text>
+</g>
+<g >
+<title>nanobind::object nanobind::detail::api&lt;nanobind::detail::accessor&lt;nanobind::detail::str_attr&gt; &gt;::operator (1 samples, 0.01%)</title><rect x="51.9" y="133" width="0.1" height="15.0" fill="rgb(241,178,39)" rx="2" ry="2" />
+<text  x="54.86" y="143.5" ></text>
+</g>
+<g >
+<title>PyEval_RestoreThread (1 samples, 0.01%)</title><rect x="1430.0" y="389" width="0.2" height="15.0" fill="rgb(241,201,40)" rx="2" ry="2" />
+<text  x="1433.02" y="399.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1399.1" y="309" width="0.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1402.06" y="319.5" ></text>
+</g>
+<g >
+<title>cfunction_call (1 samples, 0.01%)</title><rect x="1111.1" y="165" width="0.2" height="15.0" fill="rgb(230,113,28)" rx="2" ry="2" />
+<text  x="1114.12" y="175.5" ></text>
+</g>
+<g >
+<title>PyObject_Free (3 samples, 0.04%)</title><rect x="884.7" y="389" width="0.6" height="15.0" fill="rgb(246,207,46)" rx="2" ry="2" />
+<text  x="887.74" y="399.5" ></text>
+</g>
+<g >
+<title>npyiter_fill_axisdata (7 samples, 0.08%)</title><rect x="1280.7" y="405" width="1.2" height="15.0" fill="rgb(235,216,33)" rx="2" ry="2" />
+<text  x="1283.68" y="415.5" ></text>
+</g>
+<g >
+<title>PyType_GenericAlloc (4 samples, 0.05%)</title><rect x="847.1" y="389" width="0.7" height="15.0" fill="rgb(238,230,36)" rx="2" ry="2" />
+<text  x="850.10" y="399.5" ></text>
+</g>
+<g >
+<title>_PyMem_ArenaAlloc (1 samples, 0.01%)</title><rect x="213.7" y="341" width="0.2" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="216.69" y="351.5" ></text>
+</g>
+<g >
+<title>[unknown] (1 samples, 0.01%)</title><rect x="1399.1" y="373" width="0.1" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="1402.06" y="383.5" ></text>
+</g>
+<g >
+<title>_Py_dict_lookup (2 samples, 0.02%)</title><rect x="838.3" y="341" width="0.4" height="15.0" fill="rgb(236,171,34)" rx="2" ry="2" />
+<text  x="841.30" y="351.5" ></text>
+</g>
+<g >
+<title>binary_op (1 samples, 0.01%)</title><rect x="1195.5" y="213" width="0.2" height="15.0" fill="rgb(242,129,41)" rx="2" ry="2" />
+<text  x="1198.55" y="223.5" ></text>
+</g>
+<g >
+<title>unicode_decode_utf8 (1 samples, 0.01%)</title><rect x="756.9" y="165" width="0.1" height="15.0" fill="rgb(235,145,33)" rx="2" ry="2" />
+<text  x="759.86" y="175.5" ></text>
+</g>
+<g >
+<title>get_array_function.isra.0 (2 samples, 0.02%)</title><rect x="1236.5" y="405" width="0.4" height="15.0" fill="rgb(238,170,36)" rx="2" ry="2" />
+<text  x="1239.53" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1 samples, 0.01%)</title><rect x="884.6" y="389" width="0.1" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="887.56" y="399.5" ></text>
+</g>
+<g >
+<title>_npy_parse_arguments (2 samples, 0.02%)</title><rect x="957.0" y="405" width="0.4" height="15.0" fill="rgb(238,177,36)" rx="2" ry="2" />
+<text  x="960.03" y="415.5" ></text>
+</g>
+<g >
+<title>clock_gettime (1 samples, 0.01%)</title><rect x="48.5" y="133" width="0.2" height="15.0" fill="rgb(236,102,34)" rx="2" ry="2" />
+<text  x="51.52" y="143.5" ></text>
+</g>
+<g >
+<title>memory_dealloc (5 samples, 0.06%)</title><rect x="757.0" y="389" width="0.9" height="15.0" fill="rgb(238,144,36)" rx="2" ry="2" />
+<text  x="760.04" y="399.5" ></text>
+</g>
+<g >
+<title>__pyx_f_5numpy_6random_8_mt19937_mt19937_double (1 samples, 0.01%)</title><rect x="864.3" y="389" width="0.2" height="15.0" fill="rgb(241,141,40)" rx="2" ry="2" />
+<text  x="867.33" y="399.5" ></text>
+</g>
+<g >
+<title>_Py_BuildValue_SizeT (1 samples, 0.01%)</title><rect x="838.7" y="389" width="0.1" height="15.0" fill="rgb(244,171,43)" rx="2" ry="2" />
+<text  x="841.65" y="399.5" ></text>
+</g>
+<g >
+<title>visit_reachable (1 samples, 0.01%)</title><rect x="756.3" y="133" width="0.2" height="15.0" fill="rgb(241,113,40)" rx="2" ry="2" />
+<text  x="759.33" y="143.5" ></text>
+</g>
+<g >
+<title>PyMem_RawMalloc (3 samples, 0.04%)</title><rect x="1206.6" y="389" width="0.6" height="15.0" fill="rgb(238,213,36)" rx="2" ry="2" />
+<text  x="1209.63" y="399.5" ></text>
+</g>
+<g >
+<title>malloc (1 samples, 0.01%)</title><rect x="858.4" y="373" width="0.1" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="861.35" y="383.5" ></text>
+</g>
+<g >
+<title>[[heap]] (1 samples, 0.01%)</title><rect x="858.4" y="405" width="0.1" height="15.0" fill="rgb(241,181,40)" rx="2" ry="2" />
+<text  x="861.35" y="415.5" ></text>
+</g>
+<g >
+<title>cos@plt (1 samples, 0.01%)</title><rect x="1203.5" y="405" width="0.1" height="15.0" fill="rgb(231,130,29)" rx="2" ry="2" />
+<text  x="1206.46" y="415.5" ></text>
+</g>
+<g >
+<title>malloc (10 samples, 0.12%)</title><rect x="1207.2" y="389" width="1.7" height="15.0" fill="rgb(238,112,36)" rx="2" ry="2" />
+<text  x="1210.16" y="399.5" ></text>
+</g>
+<g >
+<title>qsort_r (1 samples, 0.01%)</title><rect x="848.9" y="389" width="0.1" height="15.0" fill="rgb(234,171,32)" rx="2" ry="2" />
+<text  x="851.85" y="399.5" ></text>
+</g>
+<g >
+<title>_PyObject_GenericGetAttrWithDict (2 samples, 0.02%)</title><rect x="838.3" y="373" width="0.4" height="15.0" fill="rgb(238,171,36)" rx="2" ry="2" />
+<text  x="841.30" y="383.5" ></text>
+</g>
+<g >
+<title>NpyIter_AdvancedNew.constprop.0 (1 samples, 0.01%)</title><rect x="829.2" y="405" width="0.1" height="15.0" fill="rgb(236,152,34)" rx="2" ry="2" />
+<text  x="832.15" y="415.5" ></text>
+</g>
+<g >
+<title>__pyx_pf_5numpy_6random_8_mt19937_7MT19937_2_legacy_seeding (1 samples, 0.01%)</title><rect x="1194.7" y="133" width="0.1" height="15.0" fill="rgb(243,141,42)" rx="2" ry="2" />
+<text  x="1197.67" y="143.5" ></text>
+</g>
+<g >
+<title>resolve_descriptors (1 samples, 0.01%)</title><rect x="1419.8" y="405" width="0.2" height="15.0" fill="rgb(239,165,38)" rx="2" ry="2" />
+<text  x="1422.82" y="415.5" ></text>
+</g>
+<g >
+<title>[libc.so.6] (1,503 samples, 17.86%)</title><rect x="492.7" y="373" width="264.3" height="15.0" fill="rgb(231,147,29)" rx="2" ry="2" />
+<text  x="495.66" y="383.5" >[libc.so.6]</text>
+</g>
+<g >
+<title>[unknown] (37 samples, 0.44%)</title><rect x="207.2" y="293" width="6.5" height="15.0" fill="rgb(242,180,40)" rx="2" ry="2" />
+<text  x="210.18" y="303.5" ></text>
+</g>
+</g>
+</svg>

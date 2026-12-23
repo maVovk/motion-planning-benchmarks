@@ -4,3 +4,6 @@
 *.so
 /profiles/
 /compact_test
+/flamegraphs/*.data*
+/flamegraphs/*.hashes
+!/flamegraphs/*.csv
