@@ -1,0 +1,15 @@
+/all/
+/base.hh
+/lazy.hh
+/bench
+/measure
+/pipeline
+/sanitize
+*.log
+*.csv
+profiles/
+/environment.txt
+*.tar.gz
+*.so
+/python/compact_test
+/python/flamegraphs/
