@@ -5,8 +5,11 @@
 /measure
 /pipeline
 /sanitize
-/*.log
-/*.csv
-/profiles/
+*.log
+*.csv
+profiles/
 /environment.txt
-/*.tar.gz
+*.tar.gz
+*.so
+/python/compact_test
+/python/flamegraphs/

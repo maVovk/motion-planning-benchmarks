@@ -1,7 +1,0 @@
-*.csv
-*.log
-*.so
-/profiles/
-/compact_test
-/flamegraphs/
-/*.tar.gz

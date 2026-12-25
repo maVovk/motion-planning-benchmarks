@@ -1,5 +1,4 @@
 set -eu
-(cd .. && python3 prepare.py ../vcc-reproduction/vamp-vcc --headers-only)
 vcc=../../vcc-reproduction/vamp-vcc
 build=$vcc/build/cp312-abi3-linux_x86_64
 deps=$build/_deps

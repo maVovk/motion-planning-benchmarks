@@ -18,11 +18,10 @@ for raw in frames:
     reference, _ = vamp.filter_pointcloud_centervox(raw.tolist(), .031, radius, origin, lo, hi)
     raw.flags.writeable = False
     original = raw.tobytes()
-    for fn in (worker.add, worker.add_compact):
-        result, _, _ = fn(vamp.Environment(), raw)
-        assert raw.tobytes() == original
-        assert result.shape == (len(reference), 3)
-        retained.append((result, np.asarray(reference, dtype='f').tobytes()))
+    result, _, _ = worker.add(vamp.Environment(), raw)
+    assert raw.tobytes() == original
+    assert result.shape == (len(reference), 3)
+    retained.append((result, np.asarray(reference, dtype='f').tobytes()))
 for result, expected in retained:
     assert result.tobytes() == expected
 print('Совпало сохранённых результатов —', len(retained))

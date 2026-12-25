@@ -1,4 +1,3 @@
-"""Готовит входные данные и два автономных заголовочных файла на основе vamp-vcc."""
 import ast
 import sys
 import tarfile
@@ -8,26 +7,6 @@ import numpy as np
 import yaml
 
 root = Path(sys.argv[1]).resolve()
-source = root / 'src/impl/vamp/collision/filter_centervox.hh'
-header = source.read_text()
-assert 'using Point = std::array<float, 3>;' in (source.parent/'math.hh').read_text()
-prefix = """#include <array>
-#include <iostream>
-#include <limits>
-#include <cstdlib>
-namespace vamp::collision {using Point=std::array<float,3>;}
-"""
-header = '\n'.join(line for line in header.splitlines() if not line.startswith('#include <vamp/'))
-Path('base.hh').write_text(prefix + header)
-lazy = header.replace('namespace vamp::collision', 'namespace lazy').replace(
-    'struct Voxel {', 'using Point = vamp::collision::Point; struct Voxel {')
-assert lazy.count('std::memset(hierarchy_pool.get(),') == 1
-Path('lazy.hh').write_text(prefix.replace('vamp::collision', 'lazy') + '\n'.join(
-    line for line in lazy.splitlines() if 'std::memset(hierarchy_pool.get(),' not in line))
-
-if "--headers-only" in sys.argv:
-    sys.exit(0)
-
 # Загружаем функции чтения сцен и генерации точек без сборки модуля VAMP для Python.
 sys.path.insert(0, str(root/'src/vamp'))
 from transformations import (identity_matrix, translation_matrix, quaternion_matrix, translation_from_matrix,
