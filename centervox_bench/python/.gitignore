@@ -1,9 +1,7 @@
 *.csv
-!summary.csv
 *.log
 *.so
 /profiles/
 /compact_test
-/flamegraphs/*.data*
-/flamegraphs/*.hashes
-!/flamegraphs/*.csv
+/flamegraphs/
+/*.tar.gz

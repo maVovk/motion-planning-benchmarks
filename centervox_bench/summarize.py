@@ -1,5 +1,6 @@
 """Summarize paired call times. Negative passes are warmups."""
 import csv
+import sys
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean, median
@@ -50,12 +51,14 @@ with open('summary.csv','w') as f, open('ratios.csv','w') as g:
     summary, ratios = csv.writer(f,lineterminator="\n"), csv.writer(g,lineterminator="\n")
     summary.writerow('run category variant scenes mean_us p50_us p95_us ns_point first_us min_pass_mean_us max_pass_mean_us'.split())
     ratios.writerow('run category ratio speedup second_wins scenes'.split())
+    for field in ("us","build_us","total_us"):
+        summarize("pipeline","H0/HF HF/H1 H1/V H0/V",field)
+    if "--pipeline" in sys.argv:
+        sys.exit(0)
     for mode in ('warm','change'):
         summarize('control-'+mode,'H0/H1 F0/F1 H0/F0 H1/F1')
         summarize('extra-'+mode,'D/F1 F1/G F1/V')
     summarize("paired","H1/D D/F1 F1/V H1/V")
-    for field in ("us","build_us","total_us"):
-        summarize("pipeline","H0/HF HF/H1 H1/V H0/V",field)
     for mm in (31,20,10):
         summarize('sweep-'+str(mm),'F1/B')
 

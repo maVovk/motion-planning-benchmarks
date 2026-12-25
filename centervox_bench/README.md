@@ -1,37 +1,75 @@
-# CenterVox on x86-64
+# CenterVox on Panda point clouds
 
-[Python end-to-end results](python/README.md) include sampling and conversions. The regular fused binding reduced wall time from 37.20 to 15.16 ms (2.45×).
+Start with [Batch::filter](variants.hh#L114). This benchmark compares a reusable AVX2 filter with
+[VAMP's vector overload](https://github.com/maVovk/motion-planning-benchmarks/blob/c71bf2bf2b524c7b16d235cc6a016fdf60cfb0f4/vcc-reproduction/vamp-vcc/src/impl/vamp/collision/filter_centervox.hh#L242).
+The benchmark and optional Python binding opt into the new filter. VAMP, the planner and MVT stay unchanged.
 
-**Use the reusable AVX2 grid for 31 mm Panda clouds.** Across 700 changing scenes, native filtering plus unchanged MVT construction dropped from **2,401 to 510 µs** (4.70×, 700 wins). Against a reusable hierarchy it was 1.95× faster. MVT construction alone stayed near 75 µs. Python conversion, planning and queries were outside the test.
+## Where the speedup comes from
 
-| Native pipeline | Filter µs | MVT µs | Total µs | Total p95 µs |
-|---|---:|---:|---:|---:|
-| H0 upstream vector overload | 2325 | 75 | 2401 | 4535 |
-| HF fresh pools, direct iteration | 964 | 75 | 1040 | 1931 |
-| H1 reused pools, direct iteration | 923 | 73 | 997 | 1856 |
-| V AVX2 flat grid | 433 | 76 | 510 | 983 |
+[Worker::run](filters.hh#L81) selects the four paths below. Times are in microseconds for 700 changing
+Panda scenes with 31 mm voxels and a 1.19 m culling radius on a Ryzen 5 3600.
 
-Times are means of per-scene medians, computed separately for each column. The largest hierarchy gain came from skipping the point-copying wrapper (2.41×). Reusing pools alone added only 1.04×, within pass variation. In the separate four-way control, H0/H1 was 2.35×, F0/F1 1.12×, H0/F0 2.86× and **H1/F1 1.36×** (700 wins).
+| Path | Filter | MVT build | Combined |
+|---|---:|---:|---:|
+| H0 · upstream vector overload | 2324.85 | 74.74 | 2400.68 |
+| HF · iterate points directly with fresh pools | 964.26 | 74.82 | 1039.73 |
+| H1 · also reuse the hierarchy pools | 923.02 | 73.46 | 996.84 |
+| V · reusable flat grid and AVX2 | 433.49 | 76.00 | 510.31 |
 
-| Filter only | Warm µs | Changing µs | Cycles/point | Instructions/point |
-|---|---:|---:|---:|---:|
-| H0 | 2331 | 2323 | 87.5 | 86.6 |
-| H1 | 923 | 989 | 34.9 | 72.3 |
-| F0 fresh flat | 816 | 811 | 29.6 | 42.4 |
-| F1 reused flat | 726 | 727 | 27.9 | 40.6 |
-| D dense index, upstream voxels | 791 | 796 | 29.7 | 59.9 |
-| G generation stamps | 810 | 837 | 30.9 | 67.9 |
-| V | 398 | 416 | 15.8 | 19.3 |
+**Filtering improved 5.36× and filtering plus MVT improved 4.70×** from H0 to V.
+V won both comparisons in all 700 scenes. Direct iteration avoids rebuilding a point from three
+wrapper calls (2.41×). Pool reuse added 1.04×. Switching from H1 to V added 2.13×.
 
-**Where cycles went.** Insertion took 94.5% of H0 and 98.5% of H1 samples. Replacing table traversal with D sped up H1 by 1.21× in a paired rerun. Grid initialization took 8.2% of F0 samples. AVX2 batched culling, keys and distances while preserving serial winner order. Against F1 it cut instructions 52%, branch misses 29% and cycles 44% per point. All nine profiles had zero lost samples.
+- [Flat storage](flat.hh) gives each voxel a distance and an output index. At 31 mm the grid takes
+  3.65 MB per worker. Only cells touched during this call need resetting.
+- [The AVX2 loop](variants.hh#L144) culls eight points at once and computes voxel keys and distances
+  to voxel centers. It commits winners in input order. A strict distance comparison keeps the first
+  point on ties. The scalar tail handles fewer than eight remaining points.
+- [The benchmark](measure.cpp#L106) compares every output byte and point order with H0 outside the
+  timers. Each column averages per-scene medians over four shuffled passes (seeds 42–45) after
+  warmup. Loading, output destruction, planning and queries are excluded.
 
-F1 and V use 3,652,264 grid bytes plus up to 65,536 touched and 273,912 output bytes per worker. G used 5,478,396 grid bytes. Sparse blocks (B) lost to F1 at 31/20/10 mm on 28 scenes (1009/1168/1676 vs 720/896/1221 µs), but used 23.8 MB of blocks at 10 mm versus 109.2 MB dense.
+## Reproduce the native comparison
 
-## Reproduce
+Run from the repository root on Linux with AVX2, Clang, Eigen3, NumPy and PyYAML with LibYAML.
+The setup script extracts the pinned VAMP sources and Panda inputs from this repository's
+`vcc` history. Shallow clones need access to `origin`.
 
-Run `bash reproduce.sh` here on Linux with Clang, Eigen3, Python, NumPy and PyYAML. Set `PERF` to a working perf executable if needed. The scripts regenerate inputs and overwrite results. The vendored filter matches blob `44dbc1d27778daf527052ab4e778e3f39e63cf0e`. No separate upstream commit was available. PyYAML replaced Ruby YAML. All input and output counts matched the bundled ARM CSV.
+```bash
+cd centervox_bench
+bash setup.sh
+OPENBLAS_NUM_THREADS=1 python3 prepare.py ../vcc-reproduction/vamp-vcc
+bash pipeline.sh
+python3 summarize.py --pipeline
+grep ',all,H0/V,' ratios.csv
+```
 
-- Ryzen 5 3600, WSL2, CPU 0, Clang 20.1.8, C++17, `-O3 -march=native -ffp-contract=off -fno-fast-math`. See [environment](environment.txt).
-- 82M input points, 3,270,988 representatives. Zero overflows or byte/order differences. Edge, reset, forced wrap, scalar fallback and ASan/UBSan checks passed. Leak detection disabled under ptrace.
-- One warmup then eight rotated calls per scene, or four shuffled passes (seeds 42–45). Pass −1 records warmup including first grid allocation. H1 construction is outside timing. Reset and extraction are timed. Input loading, validation and output destruction are excluded. Controls and follow-ups ran separately with F1 repeated. The bundled initial run averaged 2352/2339/850/733 µs for upstream/lazy/fresh/reused.
-- [Timings and logs](timings.tar.gz) · [category statistics and pass spread](summary.csv) · [paired wins](ratios.csv) · [counters](counters.csv) · [perf recordings, reports and binaries](perf.tar.gz). Each perf run covered three shuffled passes after preload and warmup, including checksum and output destruction. Extract with `tar xzf perf.tar.gz` in a separate directory and run `perf report --stdio -i profiles/V.data` or read `profiles/V.txt`.
+Read the `pipeline` row for filtering and `pipeline-total_us` for the combined time.
+For the scalar and sparse controls, sanitizer checks and profiles run `bash reproduce.sh`
+with `PERF` set to a working Linux perf executable. All outputs stay local.
+
+## Optional Python binding
+
+[regular.py](python/regular.py) converts samples to contiguous float32 once.
+[extension.cpp](python/extension.cpp) copies them into a native vector, runs Batch and passes
+the winners directly to MVT. A NumPy view owns the returned buffer through a capsule.
+The Python call includes sampling and conversion, so its measured speedup was **2.45×**
+(37.20 to 15.16 ms). Returning both clouds as lists took 26.40 ms in a separate pass.
+In-place compaction took 15.07 ms and retained up to 2.52 MB instead of 274 KB.
+All 6,300 paired calls matched stock point hashes and counts over three passes.
+
+After native setup, run from the repository root with Python 3.12, GCC 13, AVX2/FMA and Eigen3.
+The extension uses the build directory created by installing VAMP.
+
+```bash
+cd vcc-reproduction
+python3.12 -m venv .venv
+.venv/bin/python -m pip install ./vamp-vcc fire tqdm pyyaml
+.venv/bin/python vamp-vcc/resources/problem_tar_to_pkl_json.py --robot panda
+cd ../centervox_bench/python
+bash reproduce.sh --timings
+```
+
+For sanitizer checks and profiles use `bash reproduce.sh` in the Python directory.
+To generate flamegraphs, set `FLAMEGRAPH` to Brendan Gregg's FlameGraph checkout and run
+`bash record.sh && bash render.sh`. Both profiling workflows require perf.

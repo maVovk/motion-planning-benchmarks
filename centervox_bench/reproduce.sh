@@ -1,4 +1,5 @@
 set -eu
+bash setup.sh
 bash environment.sh >environment.txt
 bash initial.sh
 bash build.sh

@@ -7,7 +7,6 @@
 /sanitize
 /*.log
 /*.csv
-!/ratios.csv
-!/summary.csv
-!/counters.csv
 /profiles/
+/environment.txt
+/*.tar.gz
