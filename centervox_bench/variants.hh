@@ -63,7 +63,7 @@ struct Blocks : Geometry {
       auto &block=directory[((a>>3)*n+(b>>3))*n+(c>>3)];
       if (!block) {
         bytes+=sizeof(Block);
-        if (bytes>64*1024*1024) throw runtime_error("block budget exceeded");
+        if (bytes>64*1024*1024) throw runtime_error("превышен лимит памяти для блоков");
         block=make_unique<Block>();
         block->fill({INFINITY,0});
       }
@@ -78,7 +78,7 @@ struct Blocks : Geometry {
 };
 
 #ifdef __AVX2__
-// Select one coordinate from three contiguous registers of packed XYZ triples.
+// Из трёх регистров с тройками XYZ извлекаем одну координату для каждой из восьми точек.
 template<int axis>
 inline __m256 component(__m256 a,__m256 b,__m256 c) {
   auto idx=_mm256_add_epi32(_mm256_set1_epi32(axis),_mm256_setr_epi32(0,3,6,9,12,15,18,21));
@@ -104,7 +104,7 @@ struct Batch : Geometry {
   }
 
 #ifdef __AVX2__
-  // Only for a native buffer whose original points need not survive.
+  // Использовать только для буфера C++, в котором можно перезаписать исходные точки.
   void compact(Cloud &pc) {
     pc.resize(filter<true>(pc,pc));
   }
@@ -118,8 +118,8 @@ private:
     unsigned count=0;
     auto put=[&](unsigned key,float d,const P &p) {
       if constexpr (inplace) {
-        // At input i at most i slots exist. Lanes commit in ascending order,
-        // so neither appending nor replacing can overwrite unread input.
+        // До обработки точки i занято не более i ячеек. Записываем точки по порядку,
+        // поэтому ни добавление, ни замена не затронут ещё не прочитанные данные.
         auto &slot=grid[key];
         if (d<slot.dist) {
           if (slot.dist==INFINITY) {

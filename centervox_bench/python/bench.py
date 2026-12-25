@@ -1,4 +1,4 @@
-"""Time from an in-memory Panda problem to a usable Python Environment."""
+"""Измеряем время создания Environment в Python для задачи Panda, уже загруженной в память."""
 import csv
 import hashlib
 import pickle

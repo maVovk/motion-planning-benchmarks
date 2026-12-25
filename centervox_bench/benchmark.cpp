@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
                 .count();
         if (out.size() != ref.size() ||
             (!out.empty() && memcmp(ref.data(), out.data(), 12 * out.size()))) {
-          cerr << argv[i] << " mismatch " << m << endl;
+          cerr << argv[i] << " расхождение в методе " << m << endl;
           return 2;
         }
         if (j >= 0)

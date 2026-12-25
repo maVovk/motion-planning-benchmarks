@@ -1,39 +1,30 @@
-# CenterVox on Panda point clouds
+# Фильтрация облаков точек Panda с помощью CenterVox
 
-Start with [Batch::filter](variants.hh#L114). This benchmark compares a reusable AVX2 filter with
-[VAMP's vector overload](https://github.com/maVovk/motion-planning-benchmarks/blob/c71bf2bf2b524c7b16d235cc6a016fdf60cfb0f4/vcc-reproduction/vamp-vcc/src/impl/vamp/collision/filter_centervox.hh#L242).
-The benchmark and optional Python binding opt into the new filter. VAMP, the planner and MVT stay unchanged.
+Начните с [Batch::filter](variants.hh#L114). Здесь реализован фильтр с повторным использованием сетки и инструкциями AVX2. Сравниваем его с [функцией VAMP для вектора точек](https://github.com/maVovk/motion-planning-benchmarks/blob/c71bf2bf2b524c7b16d235cc6a016fdf60cfb0f4/vcc-reproduction/vamp-vcc/src/impl/vamp/collision/filter_centervox.hh#L242).
+Новый фильтр используется в тестах производительности и в дополнительном модуле Python. Исходный код VAMP, планировщика и MVT остался прежним.
 
-## Where the speedup comes from
+## За счёт чего ускорилась фильтрация
 
-[Worker::run](filters.hh#L81) selects the four paths below. Times are in microseconds for 700 changing
-Panda scenes with 31 mm voxels and a 1.19 m culling radius on a Ryzen 5 3600.
+[Worker::run](filters.hh#L81) выбирает один из четырёх вариантов. В таблице приведено время в микросекундах для 700 сцен Panda. Процессор Ryzen 5 3600, размер вокселя 31 мм, радиус отсечения 1,19 м.
 
-| Path | Filter | MVT build | Combined |
+| Вариант | Фильтрация, мкс | Построение MVT, мкс | Всего, мкс |
 |---|---:|---:|---:|
-| H0 · upstream vector overload | 2324.85 | 74.74 | 2400.68 |
-| HF · iterate points directly with fresh pools | 964.26 | 74.82 | 1039.73 |
-| H1 · also reuse the hierarchy pools | 923.02 | 73.46 | 996.84 |
-| V · reusable flat grid and AVX2 | 433.49 | 76.00 | 510.31 |
+| H0 · исходная функция VAMP для вектора точек | 2324,85 | 74,74 | 2400,68 |
+| HF · прямой обход точек с выделением новых пулов памяти | 964,26 | 74,82 | 1039,73 |
+| H1 · прямой обход с повторным использованием пулов | 923,02 | 73,46 | 996,84 |
+| V · плоская сетка с повторным использованием памяти и AVX2 | 433,49 | 76,00 | 510,31 |
 
-**Filtering improved 5.36× and filtering plus MVT improved 4.70×** from H0 to V.
-V won both comparisons in all 700 scenes. Direct iteration avoids rebuilding a point from three
-wrapper calls (2.41×). Pool reuse added 1.04×. Switching from H1 to V added 2.13×.
+**Фильтрация ускорилась в 5,36 раза, а вместе с построением MVT — в 4,70 раза.** Вариант V опередил H0 по обоим показателям во всех 700 сценах.
 
-- [Flat storage](flat.hh) gives each voxel a distance and an output index. At 31 mm the grid takes
-  3.65 MB per worker. Only cells touched during this call need resetting.
-- [The AVX2 loop](variants.hh#L144) culls eight points at once and computes voxel keys and distances
-  to voxel centers. It commits winners in input order. A strict distance comparison keeps the first
-  point on ties. The scalar tail handles fewer than eight remaining points.
-- [The benchmark](measure.cpp#L106) compares every output byte and point order with H0 outside the
-  timers. Each column averages per-scene medians over four shuffled passes (seeds 42–45) after
-  warmup. Loading, output destruction, planning and queries are excluded.
+1. Прямой обход избавил от необходимости заново собирать каждую точку из трёх вызовов обёртки. Это ускорило фильтрацию в 2,41 раза. Повторное использование пулов дало ещё 1,04 раза.
+2. Переход от H1 к плоской сетке с AVX2 дал ещё 2,13 раза. В [плоской сетке](flat.hh) каждый воксель хранит квадрат расстояния до центра и индекс выбранной точки в выходном массиве. При размере вокселя 31 мм на сетку нужно 3,65 МБ на экземпляр фильтра. После вызова сбрасываются только использованные ячейки.
+3. [Цикл AVX2](variants.hh#L144) обрабатывает по восемь точек за раз. Он отбрасывает точки за пределами рабочей области, вычисляет индексы вокселей и квадраты расстояний до их центров. Результаты записываются в исходном порядке. При равных расстояниях остаётся первая точка. Последние неполные группы обрабатываются по одной точке.
 
-## Reproduce the native comparison
+[Программа измерений](measure.cpp#L106) побайтово сверяет результат с H0, включая порядок точек. После прогрева выполняются четыре прохода со случайным порядком сцен и начальными значениями генератора от 42 до 45. Для каждого столбца отдельно вычисляется медиана по проходам для каждой сцены, затем среднее по сценам. Время загрузки, проверки, освобождения памяти результата, планирования и запросов в замеры не входит.
 
-Run from the repository root on Linux with AVX2, Clang, Eigen3, NumPy and PyYAML with LibYAML.
-The setup script extracts the pinned VAMP sources and Panda inputs from this repository's
-`vcc` history. Shallow clones need access to `origin`.
+## Как повторить замеры на C++
+
+Запускайте команды из корня репозитория в Linux. Понадобятся процессор с AVX2, Clang, Eigen3, NumPy и PyYAML с поддержкой LibYAML. Скрипт подготовки извлекает исходники VAMP и данные Panda из фиксированного коммита ветки `vcc`. Если локальная копия содержит только часть истории, понадобится доступ к `origin`.
 
 ```bash
 cd centervox_bench
@@ -44,22 +35,16 @@ python3 summarize.py --pipeline
 grep ',all,H0/V,' ratios.csv
 ```
 
-Read the `pipeline` row for filtering and `pipeline-total_us` for the combined time.
-For the scalar and sparse controls, sanitizer checks and profiles run `bash reproduce.sh`
-with `PERF` set to a working Linux perf executable. All outputs stay local.
+В строке `pipeline` указано ускорение фильтрации, а в `pipeline-total_us` — фильтрации вместе с построением MVT.
+Для сравнения со скалярной реализацией и разреженной сеткой, проверок с санитайзерами и профилирования укажите в `PERF` путь к исполняемому файлу Linux perf и запустите `bash reproduce.sh`. Все результаты сохраняются локально.
 
-## Optional Python binding
+## Дополнительный модуль Python
 
-[regular.py](python/regular.py) converts samples to contiguous float32 once.
-[extension.cpp](python/extension.cpp) copies them into a native vector, runs Batch and passes
-the winners directly to MVT. A NumPy view owns the returned buffer through a capsule.
-The Python call includes sampling and conversion, so its measured speedup was **2.45×**
-(37.20 to 15.16 ms). Returning both clouds as lists took 26.40 ms in a separate pass.
-In-place compaction took 15.07 ms and retained up to 2.52 MB instead of 274 KB.
-All 6,300 paired calls matched stock point hashes and counts over three passes.
+[regular.py](python/regular.py) один раз преобразует точки в непрерывный массив `float32`. [extension.cpp](python/extension.cpp) копирует их в вектор C++, запускает Batch и передаёт выбранные точки напрямую в MVT. NumPy получает представление буфера, временем жизни которого управляет капсула Python.
 
-After native setup, run from the repository root with Python 3.12, GCC 13, AVX2/FMA and Eigen3.
-The extension uses the build directory created by installing VAMP.
+С учётом генерации и преобразования точек **вызов из Python ускорился в 2,45 раза** (с 37,20 до 15,16 мс). В отдельном проходе возврат обоих облаков в виде списков занял 26,40 мс. Уплотнение данных в исходном буфере C++ заняло 15,07 мс и удерживало до 2,52 МБ памяти вместо 274 КБ. За три прохода во всех 6300 парных вызовах число точек и их хеши совпали с результатами исходной реализации.
+
+После подготовки данных для C++ выполните команды из корня репозитория. Понадобятся Python 3.12, GCC 13, AVX2/FMA и Eigen3. Расширение использует каталог сборки, который создаётся при установке VAMP.
 
 ```bash
 cd vcc-reproduction
@@ -70,6 +55,4 @@ cd ../centervox_bench/python
 bash reproduce.sh --timings
 ```
 
-For sanitizer checks and profiles use `bash reproduce.sh` in the Python directory.
-To generate flamegraphs, set `FLAMEGRAPH` to Brendan Gregg's FlameGraph checkout and run
-`bash record.sh && bash render.sh`. Both profiling workflows require perf.
+Для проверок с санитайзерами и профилирования запустите `bash reproduce.sh` из каталога `centervox_bench/python`. Чтобы построить пламенные графики, укажите в `FLAMEGRAPH` путь к локальной копии репозитория FlameGraph Брендана Грегга и выполните `bash record.sh && bash render.sh`. Оба способа профилирования требуют perf.

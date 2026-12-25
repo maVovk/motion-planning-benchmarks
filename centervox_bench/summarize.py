@@ -1,4 +1,4 @@
-"""Summarize paired call times. Negative passes are warmups."""
+"""Сводит результаты парных замеров. Проходы с отрицательным номером служат для прогрева."""
 import csv
 import sys
 from collections import defaultdict

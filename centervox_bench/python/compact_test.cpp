@@ -1,7 +1,7 @@
 #include "../filters.hh"
 #include <cassert>
 
-// Run independently of Python with address/undefined behavior sanitizers.
+// Запускайте отдельно от Python с AddressSanitizer и UndefinedBehaviorSanitizer.
 int main() {
   Batch worker(.031f);
   mt19937 gen(37);

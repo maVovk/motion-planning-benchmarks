@@ -4,7 +4,7 @@ import vamp
 from vamp import pointcloud as pc
 
 def compact(problem):
-    """Optional in-place compaction of the binding's native XYZ buffer."""
+    """Вариант с уплотнением точек в исходном буфере XYZ модуля C++."""
     raw = pc.problem_to_pointcloud(problem, 10000)
     env = vamp.Environment()
     filtered, ft, bt = worker.add_compact(env, np.ascontiguousarray(raw, dtype=np.float32))

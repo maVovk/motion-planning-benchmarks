@@ -1,4 +1,4 @@
-"""Timestamp phases of the Panda path for perf script --clockid mono."""
+"""Записываем время этапов обработки сцен Panda для perf script --clockid mono."""
 import csv
 import sys
 from time import monotonic_ns

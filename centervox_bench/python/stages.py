@@ -1,4 +1,4 @@
-"""Instrument the stock MVT path separately, retaining the upstream list API."""
+"""Отдельно измеряем этапы построения MVT в исходной реализации со списками Python."""
 from bench import now, pc, np, scenes, r_max, random, csv, digest
 from compare import refs
 

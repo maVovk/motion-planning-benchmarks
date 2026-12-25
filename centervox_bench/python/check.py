@@ -1,4 +1,4 @@
-"""Exercise tails, collisions within a batch, lifetimes and empty frames."""
+"""Проверяем неполные блоки, попадание нескольких точек в один воксель, срок жизни буферов и пустые кадры."""
 import numpy as np
 import vamp
 from regular import worker
@@ -25,4 +25,4 @@ for raw in frames:
         retained.append((result, np.asarray(reference, dtype='f').tobytes()))
 for result, expected in retained:
     assert result.tobytes() == expected
-print(len(retained), 'retained results matched')
+print('Совпало сохранённых результатов —', len(retained))

@@ -1,4 +1,4 @@
-"""Panda at 31 mm. Keep a worker per Python process, with calls under the GIL."""
+"""Panda, воксели 31 мм. В каждом процессе Python используем один фильтр и вызываем его под GIL."""
 import numpy as np
 import vamp
 from vamp import pointcloud as pc
@@ -16,7 +16,7 @@ def regular(problem):
 
 
 def lists(problem):
-    """Preserve both of the original Python list return types."""
+    """Возвращаем оба облака точек в виде списков Python, как в исходной реализации."""
     env, raw, filtered, ft, bt = regular(problem)
     return env, raw.tolist(), filtered.tolist(), ft, bt
 

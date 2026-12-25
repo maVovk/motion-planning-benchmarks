@@ -6,11 +6,11 @@
 #include <sstream>
 #include <unistd.h>
 
-// Synchronize with perf --control=fd:3,4 so preloading is outside the profile.
+// Синхронизируемся с perf --control=fd:3,4, чтобы исключить загрузку данных из профиля.
 void counters(string command) {
   char ack[16];
   if (write(3,command.data(),command.size())!=ssize_t(command.size()) ||
-      read(4,ack,sizeof(ack))<3 || memcmp(ack,"ack",3)) throw runtime_error("perf control failed");
+      read(4,ack,sizeof(ack))<3 || memcmp(ack,"ack",3)) throw runtime_error("ошибка управления perf");
 }
 
 struct Scene {
@@ -24,8 +24,8 @@ void check(const Scene &x, string_view method, const Cloud &out) {
       !memcmp(out.data(),x.ref.data(),out.size()*sizeof(P)))) return;
   size_t i=0;
   while (i<min(out.size(),x.ref.size()) && !memcmp(&out[i],&x.ref[i],sizeof(P))) ++i;
-  cerr << x.name << " mismatch " << method << " at " << i << endl;
-  throw runtime_error("different representatives");
+  cerr << x.name << " расхождение в методе " << method << " на позиции " << i << endl;
+  throw runtime_error("выбранные точки не совпадают");
 }
 
 void validate(Scene &x, Worker &worker) {
@@ -35,7 +35,7 @@ void validate(Scene &x, Worker &worker) {
   cerr.rdbuf(old);
   if (!errors.str().empty()) {
     x.overflow=true;
-    cerr << x.name << " excluded H0: " << errors.str().substr(0,30) << endl;
+    cerr << x.name << " вариант H0 исключён из-за ошибки " << errors.str().substr(0,30) << endl;
     x.ref=worker.reference(x.pc);
   }
 }
@@ -50,7 +50,7 @@ void test(const vector<string> &methods, float s) {
   worker.stamped.frame=UINT32_MAX;
   Scene wrap{"wrap",a,worker.reference(a)};
   check(wrap,"G",worker.stamped.run(a));
-  if (worker.stamped.frame!=1) throw runtime_error("generation did not wrap");
+  if (worker.stamped.frame!=1) throw runtime_error("после переполнения счётчик поколений не вернулся к единице");
   Cloud b{{-.7f,0,0},{.4f,0,0}};
   for (auto pc : {a,b,Cloud{},a,Cloud{{c,c,c}},a}) {
     Scene x{"test",pc,{}};
@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
   if (argc<5) return 1;
   string mode=argv[1];
   int mm=stoi(argv[2]);
-  if (mm!=10 && mm!=20 && mm!=31) throw runtime_error("expected 10, 20 or 31 mm");
+  if (mm!=10 && mm!=20 && mm!=31) throw runtime_error("допустимые размеры вокселя — 10, 20 или 31 мм");
   float s=mm/1000.f;
   vector<string> methods;
   istringstream list(argv[3]);

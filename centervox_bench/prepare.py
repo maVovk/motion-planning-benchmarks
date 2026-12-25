@@ -1,4 +1,4 @@
-"""Generate benchmark inputs and two standalone upstream headers from vamp-vcc."""
+"""Готовит входные данные и два автономных заголовочных файла на основе vamp-vcc."""
 import ast
 import sys
 import tarfile
@@ -28,7 +28,7 @@ Path('lazy.hh').write_text(prefix.replace('vamp::collision', 'lazy') + '\n'.join
 if "--headers-only" in sys.argv:
     sys.exit(0)
 
-# Load the repository's scene and point sampling functions without building VAMP bindings.
+# Загружаем функции чтения сцен и генерации точек без сборки модуля VAMP для Python.
 sys.path.insert(0, str(root/'src/vamp'))
 from transformations import (identity_matrix, translation_matrix, quaternion_matrix, translation_from_matrix,
                              quaternion_from_matrix, euler_from_matrix, concatenate_matrices)

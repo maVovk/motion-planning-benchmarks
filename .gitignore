@@ -24,5 +24,5 @@ __pycache__/
 /results/planning/profiles/*.data
 /results/planning/profiles/*.data.old
 
-# Local CenterVox dependency and build workspace
+# Локальные зависимости и каталог сборки CenterVox
 /vcc-reproduction/

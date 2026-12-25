@@ -1,4 +1,4 @@
-"""Check all output bytes through SHA-256 and compare paired per-scene medians."""
+"""Сверяем хеши SHA-256 всех выходных данных и попарно сравниваем медианы времени для каждой сцены."""
 import csv
 from collections import defaultdict
 from statistics import mean
@@ -35,7 +35,7 @@ def report():
             assert r['validity'] == validation[scene], scene
             runs[r['method']][scene, int(r['pass'])] = r
 
-    print('Validation states per pass:', sum(map(len, validation.values())))
+    print('Проверено состояний за проход —', sum(map(len, validation.values())))
     with open('summary.csv', 'w') as f:
         w = csv.writer(f, lineterminator='\n')
         w.writerow('method passes mean_ms p50_ms p95_ms filter_ms mvt_ms min_pass_ms max_pass_ms'.split())
@@ -55,19 +55,19 @@ def report():
                      np.median(values('build_ns'),axis=0).mean(), min(passes), max(passes)]
             w.writerow([m, count, *[round(x,5) for x in stats]])
         for a,b in [('stock','regular'),('regular','compact')]:
-            print(a,b,'speedup',times[a].mean()/times[b].mean(),'wins',sum(times[a]>times[b]))
-        # Resample scenes as pairs to keep scene difficulty matched.
+            print(a,b,'ускорение',times[a].mean()/times[b].mean(),'побед',sum(times[a]>times[b]))
+        # Для каждой сцены берём пару замеров, чтобы учесть разную сложность сцен.
         delta = times['regular'] - times['compact']
         rng = np.random.default_rng(42)
         bootstrap = rng.choice(delta, (5000, len(delta))).mean(axis=1)
-        print('Compact savings in ms, mean and 95% scene bootstrap interval:',
+        print('Экономия времени при уплотнении, мс (среднее и 95%-й бутстреп-интервал по сценам) —',
               delta.mean(), np.percentile(bootstrap,[2.5,97.5]))
         for j in range(3):
-            print('pass',j,{m:round(mean(int(r['total_ns'])/1e6 for (s,p),r in data.items() if p==j),4)
+            print('Проход',j,{m:round(mean(int(r['total_ns'])/1e6 for (s,p),r in data.items() if p==j),4)
                             for m,data in runs.items() if m!='lists'})
     stages = list(rows('stages.csv'))
     assert len(stages)==700
-    print('Stage means (ms)',{k:mean(int(r[k]) for r in stages)/1e6
+    print('Среднее время по этапам, мс',{k:mean(int(r[k]) for r in stages)/1e6
                               for k in stages[0] if k.endswith('_ns')})
 
 

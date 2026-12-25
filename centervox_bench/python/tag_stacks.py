@@ -1,4 +1,4 @@
-"""Label perf samples with measured Python phase intervals on CLOCK_MONOTONIC."""
+"""Сопоставляем образцы perf с этапами Python по меткам времени CLOCK_MONOTONIC."""
 import csv
 import re
 import sys
@@ -22,5 +22,5 @@ for line in sys.stdin:
     i = bisect_right(starts, ns)-1
     if i >= 0 and ns < int(spans[i]['end_ns']):
         keep = True
-        # The first frame is a phase label. All remaining frames come from perf.
+        # В первом кадре стека указываем этап. Остальные кадры берём из perf.
         print(f"{spans[i]['phase']} {m[1]} {m[2]}.{m[3]}: 1 cycles:u:")

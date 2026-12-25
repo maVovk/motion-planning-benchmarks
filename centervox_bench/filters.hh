@@ -54,7 +54,7 @@ struct Worker : Geometry {
   Cloud hierarchy(const Cloud &pc) {
     f.hierarchy_pool_used = f.allocated_voxel_count = 0;
     f.x_level_table_offset = Filter::NULL_OFFSET;
-    if (!f.allocate_table(f.x_level_table_offset)) throw runtime_error("root allocation failed");
+    if (!f.allocate_table(f.x_level_table_offset)) throw runtime_error("не удалось выделить память для корневой таблицы");
     for (auto &p : pc) f.try_insert_point(p);
     return f.extract_points();
   }
@@ -65,7 +65,7 @@ struct Worker : Geometry {
     visit(pc, [&](auto &p, unsigned a, unsigned b, unsigned c, unsigned key) {
       auto &id = index[key];
       if (id == Filter::NULL_OFFSET) {
-        if (f.allocated_voxel_count >= f.voxel_pool_size) throw runtime_error("dense pool full");
+        if (f.allocated_voxel_count >= f.voxel_pool_size) throw runtime_error("пул вокселей плотной сетки заполнен");
         id = f.allocated_voxel_count++;
         touched.push_back(key);
         auto v = new(&f.voxel_pool[id]) Voxel();
@@ -94,6 +94,6 @@ struct Worker : Geometry {
     if (method=="G") return stamped.run(pc);
     if (method=="V") return batch.run(pc);
     if (method=="B") return blocks.run(pc);
-    throw runtime_error("unknown method");
+    throw runtime_error("неизвестный метод");
   }
 };

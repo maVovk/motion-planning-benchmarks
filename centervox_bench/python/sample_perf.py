@@ -1,4 +1,4 @@
-"""Profile whole Python calls, including object cleanup, on one tenth of each category."""
+"""Профилируем вызовы Python с учётом удаления объектов на десятой части сцен каждой категории."""
 import sys
 from bench import groups, stock
 from regular import regular
